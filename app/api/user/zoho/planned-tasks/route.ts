@@ -64,7 +64,7 @@ export async function GET(req: Request) {
 
     let query = supabaseAdmin
       .from('zoho_tasks')
-      .select('id, zoho_project_id, project_name, task_name, task_description, planned_hours, task_date, sync_status, zoho_status, created_time')
+      .select('id, zoho_project_id, project_name, task_name, task_description, planned_hours, task_date, zoho_status, created_time')
       .eq('user_id', user.id);
 
     if (dateParam) {
@@ -155,7 +155,6 @@ export async function POST(req: Request) {
     }
 
     // Single Table insert: public.zoho_tasks
-    let insertedTask: any = null;
     const basePayload = {
       user_id: user.id,
       zoho_project_id: zohoProjectId || 'ckp_main',
@@ -166,41 +165,22 @@ export async function POST(req: Request) {
       task_date: targetDate,
       zoho_status: 'Planned',
       created_time: new Date().toISOString(),
+      zoho_task_id: `temp_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+      zoho_link: 'https://projects.zoho.in',
     };
 
     const { data: inserted, error } = await supabaseAdmin
       .from('zoho_tasks')
-      .insert({
-        ...basePayload,
-        sync_status: 'queued',
-      })
-      .select('id, zoho_project_id, project_name, task_name, task_description, planned_hours, task_date, sync_status, zoho_status, created_time')
+      .insert(basePayload)
+      .select('id, zoho_project_id, project_name, task_name, task_description, planned_hours, task_date, zoho_status, created_time')
       .single();
 
     if (error) {
-      // Fallback for unmigrated remote DB schema (where zoho_task_id/zoho_link are NOT NULL or sync_status does not exist)
-      console.warn('[planned-tasks/POST] Primary insert failed, trying schema-tolerant fallback:', error.message);
-      const fallbackPayload = {
-        ...basePayload,
-        zoho_task_id: `temp_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-        zoho_link: 'https://projects.zoho.in',
-      };
-      const { data: fallbackInserted, error: fallbackErr } = await supabaseAdmin
-        .from('zoho_tasks')
-        .insert(fallbackPayload)
-        .select('id, zoho_project_id, project_name, task_name, task_description, planned_hours, task_date, zoho_status, created_time')
-        .single();
-
-      if (fallbackErr) {
-        console.error('[planned-tasks/POST] DB fallback insert error:', fallbackErr);
-        return NextResponse.json({ error: 'Failed to save planned task' }, { status: 500 });
-      }
-      insertedTask = fallbackInserted;
-    } else {
-      insertedTask = inserted;
+      console.error('[planned-tasks/POST] DB insert error:', error);
+      return NextResponse.json({ error: 'Failed to save planned task' }, { status: 500 });
     }
 
-    return NextResponse.json({ task: insertedTask }, { status: 201 });
+    return NextResponse.json({ task: inserted }, { status: 201 });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     console.error('[planned-tasks/POST] Unexpected error:', message);
@@ -234,8 +214,22 @@ export async function PUT(req: Request) {
       targetDate,
     } = body;
 
+    // Resolve targetDate if not explicitly provided: look up existing task in DB
+    let effectiveTargetDate = targetDate;
+    if (!effectiveTargetDate && id) {
+      const { data: existing } = await supabaseAdmin
+        .from('zoho_tasks')
+        .select('task_date')
+        .eq('id', id)
+        .eq('user_id', user.id)
+        .single();
+      if (existing?.task_date) {
+        effectiveTargetDate = existing.task_date;
+      }
+    }
+
     // 8:30 AM IST server-side cutoff validation
-    if (isPastCutoffIST(targetDate)) {
+    if (isPastCutoffIST(effectiveTargetDate)) {
       return NextResponse.json(
         { error: '8:30 AM Cutoff Passed. Task modifications are locked.' },
         { status: 403 }
@@ -288,8 +282,7 @@ export async function PUT(req: Request) {
       })
       .eq('id', id)
       .eq('user_id', user.id)
-      .eq('sync_status', 'queued')
-      .select('id, zoho_project_id, project_name, task_name, task_description, planned_hours, task_date, sync_status, zoho_status, created_time')
+      .select('id, zoho_project_id, project_name, task_name, task_description, planned_hours, task_date, zoho_status, created_time')
       .single();
 
     if (error) {
@@ -307,7 +300,7 @@ export async function PUT(req: Request) {
 
 /**
  * DELETE /api/user/zoho/planned-tasks?id=UUID
- * Deletes a queued planned task before the 10:00 PM cutoff
+ * Deletes a queued planned task before the 8:30 AM cutoff
  */
 export async function DELETE(req: Request) {
   try {
@@ -320,13 +313,6 @@ export async function DELETE(req: Request) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    if (isPastCutoffIST()) {
-      return NextResponse.json(
-        { error: '8:30 AM Cutoff Passed. Tasks are locked and cannot be deleted.' },
-        { status: 403 }
-      );
-    }
-
     const { searchParams } = new URL(req.url);
     const taskId = searchParams.get('id');
 
@@ -334,17 +320,34 @@ export async function DELETE(req: Request) {
       return NextResponse.json({ error: 'Task ID is required' }, { status: 400 });
     }
 
-    // Only allow deletion of user's own queued planned tasks
-    const { error } = await supabaseAdmin
+    // 1. Fetch task to verify ownership, status, and target task_date
+    const { data: existingTask } = await supabaseAdmin
       .from('zoho_tasks')
-      .delete()
+      .select('id, user_id, task_date, zoho_status')
       .eq('id', taskId)
       .eq('user_id', user.id)
-      .eq('sync_status', 'queued');
+      .single();
 
-    if (error) {
-      console.error('[planned-tasks/DELETE] DB delete error:', error);
-      return NextResponse.json({ error: 'Failed to delete task' }, { status: 500 });
+    // If task exists in DB, validate cutoff for its specific task_date
+    if (existingTask) {
+      if (isPastCutoffIST(existingTask.task_date)) {
+        return NextResponse.json(
+          { error: '8:30 AM Cutoff Passed. Tasks for this date are locked and cannot be deleted.' },
+          { status: 403 }
+        );
+      }
+
+      // Delete user's planned task
+      const { error: delErr } = await supabaseAdmin
+        .from('zoho_tasks')
+        .delete()
+        .eq('id', taskId)
+        .eq('user_id', user.id);
+
+      if (delErr) {
+        console.error('[planned-tasks/DELETE] DB delete error:', delErr);
+        return NextResponse.json({ error: 'Failed to delete task' }, { status: 500 });
+      }
     }
 
     return NextResponse.json({ success: true });

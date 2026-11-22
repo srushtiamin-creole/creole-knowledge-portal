@@ -339,7 +339,7 @@ export default function ZohoNextDayPlanner({
         const res = await fetch(`/api/user/zoho/planned-tasks?date=${nextWorkingDay.dateStr}`);
         if (res.ok) {
           const json = await res.json();
-          if (isMounted && Array.isArray(json.tasks) && json.tasks.length > 0) {
+          if (isMounted && Array.isArray(json.tasks)) {
             const mapped: PlannedTaskItem[] = json.tasks.map((t: any) => ({
               id: t.id,
               projectName: t.project_name,
@@ -599,6 +599,7 @@ export default function ZohoNextDayPlanner({
             taskName: taskTitle.trim(),
             taskDescription: description.trim(),
             plannedHours: parsedDuration.decimalHours,
+            targetDate: nextWorkingDay.dateStr,
           }),
         });
       } catch {
@@ -1219,6 +1220,7 @@ export default function ZohoNextDayPlanner({
                           }}
                           className="p-1.5 rounded-lg text-zinc-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors cursor-pointer"
                           aria-label={`Delete task ${item.taskTitle}`}
+                          title="Delete task"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
