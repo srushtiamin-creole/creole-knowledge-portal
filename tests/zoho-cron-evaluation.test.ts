@@ -281,7 +281,7 @@ describe('/api/cron/zoho-evaluation Route Handler', () => {
   it('authorizes requests with matching Bearer CRON_SECRET and executes cron', async () => {
     vi.mocked(zohoClient.getZohoAccessToken).mockResolvedValue(null);
 
-    const req = new Request('https://portal.creolestudios.com/api/cron/zoho-evaluation?dryRun=true', {
+    const req = new Request('https://portal.creolestudios.com/api/cron/zoho-evaluation?date=2026-10-30&dryRun=true', {
       method: 'POST',
       headers: { authorization: 'Bearer creole-cron-secret-123' },
     });

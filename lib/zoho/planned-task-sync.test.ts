@@ -146,6 +146,71 @@ describe('Planned Task Sync Engine (Option B: Single Table & 4-Tier Hierarchy)',
       expect(found.id).toBe('w47-task');
     });
 
+    it('returns null when highest week (e.g. W46) is closed and new week (W47) is not yet created', () => {
+      const projectTasks = [
+        {
+          id: 'w45-task',
+          name: 'W45 - Sprint 45',
+          status: { name: 'Closed' },
+        },
+        {
+          id: 'w46-task',
+          name: 'W46 - Sprint 46',
+          status: { name: 'Closed' },
+        },
+      ];
+      const found = findLatestActiveWeeklyTask(projectTasks);
+      expect(found).toBeNull();
+    });
+
+    it('returns null and refuses to fall back to an accidentally open old week (W45) when latest week (W46) is closed', () => {
+      const projectTasks = [
+        {
+          id: 'w45-task',
+          name: 'W45 - Sprint 45',
+          status: { name: 'Open' }, // forgot to close
+        },
+        {
+          id: 'w46-task',
+          name: 'W46 - Sprint 46',
+          status: { name: 'Closed' },
+        },
+      ];
+      const found = findLatestActiveWeeklyTask(projectTasks);
+      expect(found).toBeNull();
+    });
+
+    it('parses both "W47" and "Week 47" variations seamlessly', () => {
+      const projectTasks = [
+        {
+          id: 'week47-task',
+          name: 'Week 47 - Full Sprint Tasks',
+          status: { name: 'In Progress' },
+        },
+      ];
+      const found = findLatestActiveWeeklyTask(projectTasks);
+      expect(found).toBeDefined();
+      expect(found.id).toBe('week47-task');
+    });
+
+    it('picks higher open week when both W46 and W47 are open simultaneously', () => {
+      const projectTasks = [
+        {
+          id: 'w46-task',
+          name: 'W46 - Sprint 46',
+          status: { name: 'In Progress' },
+        },
+        {
+          id: 'w47-task',
+          name: 'W47 - Sprint 47',
+          status: { name: 'In Progress' },
+        },
+      ];
+      const found = findLatestActiveWeeklyTask(projectTasks);
+      expect(found).toBeDefined();
+      expect(found.id).toBe('w47-task');
+    });
+
     it('resolves allocated hours from parent title with explicit user breakdown (e.g. srushti 40, priya 16)', () => {
       const title = 'W46 - Zoho task analyzing automation - 50 hours (srushti 40, priya 16)';
       expect(resolveAllocatedHoursFromTitle(title, 'srushti')).toBe(40);

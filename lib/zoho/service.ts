@@ -452,6 +452,8 @@ export function getMockZohoData(): ZohoUserSummary[] {
     aiModelUsed: 'gemini-2.5-flash',
   };
 
+  const todayStr = formatDateYYYYMMDD(new Date());
+
   const user1Tasks: ZohoTaskItem[] = [
     {
       id: 'task-mock-1',
@@ -464,7 +466,7 @@ export function getMockZohoData(): ZohoUserSummary[] {
       isQAReview: true,
       plannedHours: 4.0,
       actualHours: 4.08, // 4 hours 5 minutes
-      taskDate: new Date().toISOString().split('T')[0],
+      taskDate: todayStr,
       zohoLink: buildZohoTaskDeepLink(portalId, 'proj-ckp-1', 'zoho-t-201'),
       comments: [
         { author: 'Jayesh Patel', content: 'Started implementation of RLS policies with automated role checking.', time: '10:00 AM' },
@@ -483,7 +485,7 @@ export function getMockZohoData(): ZohoUserSummary[] {
       isQAReview: true,
       plannedHours: 4.0,
       actualHours: 3.5, // 3:30 (30 mins early)
-      taskDate: new Date().toISOString().split('T')[0],
+      taskDate: todayStr,
       zohoLink: buildZohoTaskDeepLink(portalId, 'proj-ckp-1', 'zoho-t-202'),
       comments: [
         { author: 'Jayesh Patel', content: 'Redis cache wrapper built and tested locally. Finished in 3.5 hours and moved to QA Review.', time: '05:30 PM' },
@@ -504,7 +506,7 @@ export function getMockZohoData(): ZohoUserSummary[] {
       isQAReview: false,
       plannedHours: 2.0,
       actualHours: 2.0,
-      taskDate: new Date().toISOString().split('T')[0],
+      taskDate: todayStr,
       zohoLink: buildZohoTaskDeepLink(portalId, 'proj-interviews-2', 'zoho-t-301'),
       comments: [
         { author: 'Srushti Amin', content: 'Added 3x exponential backoff and updated upload error telemetry.', time: '03:15 PM' },
@@ -531,7 +533,7 @@ export function getMockZohoData(): ZohoUserSummary[] {
       },
       dailyEvaluations: [
         {
-          date: new Date().toISOString().split('T')[0],
+          date: todayStr,
           dayScore: 86,
           summary: 'Completed 2 key backend tasks. High adherence on RLS security with slight overrun within 5m buffer; early completion noted on cache task.',
           tasks: user1Tasks,
@@ -555,7 +557,7 @@ export function getMockZohoData(): ZohoUserSummary[] {
       },
       dailyEvaluations: [
         {
-          date: new Date().toISOString().split('T')[0],
+          date: todayStr,
           dayScore: 71,
           summary: 'Completed 1 task on video streaming. Repetitive task criteria flagged against prior chunk upload tickets.',
           tasks: user2Tasks,

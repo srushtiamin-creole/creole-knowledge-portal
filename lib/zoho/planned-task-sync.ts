@@ -96,11 +96,11 @@ export function findLatestActiveWeeklyTask(
   };
 
   const parseWeekNumber = (name: string): number => {
-    const match = String(name || '').match(/\bW\s*-?\s*(\d+)\b/i);
+    const match = String(name || '').match(/\bW(?:eek)?\s*-?\s*(\d+)\b/i);
     return match ? parseInt(match[1], 10) : 0;
   };
 
-  // 1. Strict Target Week Matching (specifically for Monday / active sprint week):
+  // 1. Strict Target Week Matching (when targetWeekNumber is explicitly provided):
   // When targetWeekNumber is provided, ONLY match parent tasks for this exact week.
   // Never fall back to older weeks (e.g. do not attach W47 tasks to W46).
   if (targetWeekNumber) {
@@ -118,23 +118,56 @@ export function findLatestActiveWeeklyTask(
     return null;
   }
 
-  // 2. Generic fallback only when NO targetWeekNumber is passed:
-  const openWeeklyTasks = projectTasks.filter((pt: any) => {
-    const weekNum = parseWeekNumber(pt.name);
-    return weekNum > 0 && !isClosed(pt);
-  });
+  // 2. Dynamic Highest Week Detection (when NO targetWeekNumber is passed):
+  // Filter for weekly sprint tasks in the project
+  const weeklyTasks = projectTasks.filter((pt: any) => parseWeekNumber(pt.name) > 0);
+  if (weeklyTasks.length === 0) return null;
 
-  if (openWeeklyTasks.length > 0) {
-    // Sort by highest week number descending (e.g. W47 > W46), tie-breaking by created_time descending
-    openWeeklyTasks.sort((a: any, b: any) => {
-      const weekA = parseWeekNumber(a.name);
-      const weekB = parseWeekNumber(b.name);
-      if (weekB !== weekA) return weekB - weekA;
-      return parseTime(b) - parseTime(a);
+  // Filter for the most recent year present in the project to avoid past years (e.g. 2024/2025 W52)
+  const getTaskYear = (t: any): number => {
+    const time = parseTime(t);
+    if (time <= 0) return 0;
+    const d = new Date(time);
+    const y = d.getFullYear();
+    return Number.isNaN(y) ? 0 : y;
+  };
+
+  let candidateTasks = weeklyTasks;
+  const maxYear = weeklyTasks.reduce((max: number, pt: any) => {
+    const y = getTaskYear(pt);
+    return y > max ? y : max;
+  }, 0);
+
+  if (maxYear > 0) {
+    candidateTasks = weeklyTasks.filter((pt: any) => {
+      const y = getTaskYear(pt);
+      return y === 0 || y === maxYear;
     });
-    return openWeeklyTasks[0];
   }
 
+  // Find the highest week number present in the candidate tasks (W_max)
+  const maxWeekNum = candidateTasks.reduce((max: number, pt: any) => {
+    const w = parseWeekNumber(pt.name);
+    return w > max ? w : max;
+  }, 0);
+
+  if (maxWeekNum === 0) return null;
+
+  // Find tasks matching the highest week number
+  const maxWeekTasks = candidateTasks.filter(
+    (pt: any) => parseWeekNumber(pt.name) === maxWeekNum
+  );
+
+  // If the highest week has an open task, return the most recently created one
+  const openMaxWeekTasks = maxWeekTasks.filter((pt: any) => !isClosed(pt));
+  if (openMaxWeekTasks.length > 0) {
+    openMaxWeekTasks.sort((a: any, b: any) => parseTime(b) - parseTime(a));
+    return openMaxWeekTasks[0];
+  }
+
+  // Strict Zero-Fallback Policy:
+  // If the highest week in the project is CLOSED, it means the next week task
+  // has NOT been created yet. Return null and NEVER fall back to older/previous weeks!
   return null;
 }
 
@@ -388,7 +421,7 @@ export async function syncQueuedPlannedTasks(
       // Level 3: User Subtask Bucket (Remaining Unassigned)
       if (!projectHierarchyCache[projectId] && token) {
         const projectTasks = await fetchZohoProjectTasks(token, portalId, projectId);
-        const weeklyMain = findLatestActiveWeeklyTask(projectTasks, weekNumber);
+        const weeklyMain = findLatestActiveWeeklyTask(projectTasks);
 
         if (weeklyMain) {
           const mainTaskId = String(weeklyMain.id_string || weeklyMain.id);
@@ -402,8 +435,8 @@ export async function syncQueuedPlannedTasks(
             ''
           );
 
-          // Extract the active sprint week number directly from the parent task's title (e.g. "W46" or "W47")
-          const parentWeekMatch = String(weeklyMain.name || '').match(/\bW\s*-?\s*(\d+)\b/i);
+          // Extract the active sprint week number directly from the parent task's title (e.g. "W46", "W47", or "Week 47")
+          const parentWeekMatch = String(weeklyMain.name || '').match(/\bW(?:eek)?\s*-?\s*(\d+)\b/i);
           const activeWeekNumber = parentWeekMatch ? parseInt(parentWeekMatch[1], 10) : weekNumber;
           const activeWeekPrefix = `W${activeWeekNumber}`;
           const placeholderTaskName = `Week ${activeWeekNumber} - Placeholder Task`;
@@ -482,14 +515,14 @@ export async function syncQueuedPlannedTasks(
       // If Level 1 weekly parent task was not found for the target week, do NOT create orphaned tasks
       // or attach to older weeks as fallback. Keep tasks queued in CKP.
       if (!mainTaskId && !dryRun) {
-        console.warn(`[planned-task-sync] No weekly parent task found for week ${weekNumber} in project ${projectId}. Keeping task queued without fallback.`);
+        console.warn(`[planned-task-sync] No active weekly parent task found in project ${projectId}. Keeping task queued without fallback.`);
         result.skippedCount++;
         result.details.push({
           taskId: task.id,
           taskName: task.task_name,
           userName: userFirstName,
           status: 'skipped',
-          error: `Parent task W${weekNumber} not found in project ${projectId}. Kept queued without fallback.`,
+          error: `Active weekly parent task not found in project ${projectId}. Kept queued without fallback.`,
         });
         continue;
       }

@@ -599,7 +599,6 @@ export default function ZohoNextDayPlanner({
             taskName: taskTitle.trim(),
             taskDescription: description.trim(),
             plannedHours: parsedDuration.decimalHours,
-            targetDate: nextWorkingDay.dateStr,
           }),
         });
       } catch {
