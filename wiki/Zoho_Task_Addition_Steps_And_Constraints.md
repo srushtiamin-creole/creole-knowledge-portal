@@ -114,6 +114,7 @@ Source: `lib/zoho/task-quality-validator.ts`
   2. All Developer Subtask Buckets: `Srushti 40`, `Priya 16` (Unassigned)
 * If developers submitted queued tasks, each task is then ingested directly into the developer's pre-created bucket.
 * If the new sprint parent task is not created yet, tasks safely remain in `queued` status until the PM creates the parent task in Zoho.
+* **Scenario A (Silent Queue & Email Suppression)**: If the weekly parent task is missing in Zoho Projects on Monday at 08:45 AM, the ingestion summary email to administrators is **strictly suppressed**. It will NOT send a premature or false confirmation email. The email is only dispatched once the parent task is created in Zoho and tasks are successfully ingested into Zoho Projects (`syncedCount > 0`).
 
 ---
 

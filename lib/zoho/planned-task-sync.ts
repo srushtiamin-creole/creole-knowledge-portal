@@ -876,12 +876,20 @@ export async function syncQueuedPlannedTasks(
   }
 
   // 4. Dispatch Morning 8:45 AM Planned Tasks Summary Email to Admins
-  try {
-    const adminEmailRes = await dispatchPlannedTasksAdminEmail(targetDate, { dryRun });
-    result.adminEmailSent = adminEmailRes.success;
-    result.adminEmailRecipients = adminEmailRes.recipientCount;
-  } catch (emailErr) {
-    console.warn('[planned-task-sync] Admin email dispatch warning:', emailErr);
+  // Scenario A: Only dispatch ingestion email if at least one task was successfully synced/ingested into Zoho Projects.
+  // If parent task is missing in Zoho (or all tasks were skipped/queued), suppress email until admin creates parent task and syncs.
+  if (result.syncedCount > 0) {
+    try {
+      const adminEmailRes = await dispatchPlannedTasksAdminEmail(targetDate, { dryRun });
+      result.adminEmailSent = adminEmailRes.success;
+      result.adminEmailRecipients = adminEmailRes.recipientCount;
+    } catch (emailErr) {
+      console.warn('[planned-task-sync] Admin email dispatch warning:', emailErr);
+    }
+  } else {
+    console.log(
+      `[planned-task-sync] 0 tasks were synced to Zoho Projects (skipped/queued: ${result.skippedCount}). Suppressing admin email until tasks are ingested.`
+    );
   }
 
   return result;

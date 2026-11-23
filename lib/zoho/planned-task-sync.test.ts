@@ -596,5 +596,62 @@ describe('Planned Task Sync Engine (Option B: Single Table & 4-Tier Hierarchy)',
       expect(createdTasks[1].name).toBe('Srushti 40');
       expect(createdTasks[1].parent_id).toBe('main-task-w47');
     });
+
+    it('Scenario A: suppresses admin summary email when parent task is missing in Zoho Projects (0 tasks synced)', async () => {
+      const mockQueuedTasks = [
+        {
+          id: 'task-uuid-scenario-a',
+          user_id: 'user-srushti-id',
+          zoho_project_id: 'proj-123',
+          project_name: 'Research & Training',
+          task_name: 'Implement OAuth Flow',
+          task_description: 'Detailed scope notes for OAuth implementation',
+          planned_hours: 4.0,
+          task_date: '2026-11-23',
+          sync_status: 'queued',
+        },
+      ];
+
+      const supabaseMock = await import('../supabase/admin');
+      (supabaseMock.supabaseAdmin.from as any).mockImplementation((table: string) => {
+        if (table === 'zoho_tasks') {
+          return {
+            select: vi.fn().mockReturnThis(),
+            eq: vi.fn().mockReturnThis(),
+            update: vi.fn().mockReturnThis(),
+            then: (resolve: any) => resolve({ data: mockQueuedTasks, error: null }),
+          };
+        }
+        if (table === 'zoho_user_mappings') {
+          return {
+            select: vi.fn().mockReturnThis(),
+            eq: vi.fn().mockReturnThis(),
+            single: vi.fn().mockResolvedValue({
+              data: { zoho_user_id: 'zoho-srushti-99', zoho_user_email: 'srushti.amin@creolestudios.com' },
+              error: null,
+            }),
+          };
+        }
+        return {
+          select: vi.fn().mockReturnThis(),
+          eq: vi.fn().mockReturnThis(),
+          single: vi.fn().mockResolvedValue({ data: null, error: null }),
+          then: (resolve: any) => resolve({ data: [], error: null }),
+        };
+      });
+
+      vi.spyOn(client, 'getZohoAccessToken').mockResolvedValue('mock-token');
+      // No parent task in Zoho!
+      vi.spyOn(client, 'fetchZohoProjectTasks').mockResolvedValue([]);
+      vi.spyOn(client, 'fetchZohoTaskSubtasks').mockResolvedValue([]);
+
+      const result = await syncQueuedPlannedTasks('2026-11-23', { dryRun: false });
+
+      expect(result.totalQueued).toBe(1);
+      expect(result.syncedCount).toBe(0);
+      expect(result.skippedCount).toBe(1);
+      // Under Scenario A: email is suppressed because 0 tasks were synced to Zoho
+      expect(result.adminEmailSent).toBeUndefined();
+    });
   });
 });
