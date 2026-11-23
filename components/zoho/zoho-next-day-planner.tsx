@@ -50,9 +50,9 @@ interface ZohoNextDayPlannerProps {
 
 /**
  * Computes target working day in IST:
- * - On weekdays (Mon-Fri) BEFORE 8:30 AM: target is TODAY (e.g. on Friday morning before 8:30 AM, plan for Friday!).
- * - On weekdays (Mon-Thu) AFTER 8:30 AM: target is TOMORROW (+1 day).
- * - On Friday AFTER 8:30 AM and all weekend (Sat-Sun): target is MONDAY.
+ * - On weekdays (Mon-Fri) BEFORE 9:00 AM: target is TODAY (e.g. on Friday morning before 9:00 AM, plan for Friday!).
+ * - On weekdays (Mon-Thu) AFTER 9:00 AM: target is TOMORROW (+1 day).
+ * - On Friday AFTER 9:00 AM and all weekend (Sat-Sun): target is MONDAY.
  */
 function getNextWorkingDayIST(): { dateStr: string; label: string; isMonday: boolean; isToday: boolean } {
   // Current time in IST
@@ -63,20 +63,19 @@ function getNextWorkingDayIST(): { dateStr: string; label: string; isMonday: boo
 
   const dayOfWeek = istNow.getDay(); // 0: Sun, 1: Mon, ..., 5: Fri, 6: Sat
   const hours = istNow.getHours();
-  const minutes = istNow.getMinutes();
-  const isBeforeCutoff = hours < 8 || (hours === 8 && minutes < 30);
+  const isBeforeCutoff = hours < 9;
 
   let daysToAdd = 1;
   let isMonday = false;
   let isToday = false;
 
   if (dayOfWeek >= 1 && dayOfWeek <= 5 && isBeforeCutoff) {
-    // Weekday before 8:30 AM: planning for TODAY
+    // Weekday before 9:00 AM: planning for TODAY
     daysToAdd = 0;
     isToday = true;
     isMonday = (dayOfWeek === 1);
   } else if (dayOfWeek === 5) {
-    // Friday after 8:30 AM -> Monday (+3 days)
+    // Friday after 9:00 AM -> Monday (+3 days)
     daysToAdd = 3;
     isMonday = true;
   } else if (dayOfWeek === 6) {
@@ -88,7 +87,7 @@ function getNextWorkingDayIST(): { dateStr: string; label: string; isMonday: boo
     daysToAdd = 1;
     isMonday = true;
   } else {
-    // Mon-Thu after 8:30 AM -> Tomorrow (+1 day)
+    // Mon-Thu after 9:00 AM -> Tomorrow (+1 day)
     daysToAdd = 1;
     isMonday = false;
   }
@@ -111,7 +110,7 @@ function getNextWorkingDayIST(): { dateStr: string; label: string; isMonday: boo
 }
 
 /**
- * Checks if current time is past 8:30 AM IST (08:30)
+ * Checks if current time is past 8:30 AM IST (08:30) on target date
  */
 function checkCutoffStatus(targetDateStr?: string): { isLocked: boolean; timeRemainingText: string } {
   if (process.env.NODE_ENV === 'test') {
@@ -743,7 +742,7 @@ export default function ZohoNextDayPlanner({
             <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-200 dark:border-amber-900/40 text-amber-800 dark:text-amber-200 text-xs flex items-center gap-2.5">
               <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
               <span>
-                <strong>8:30 AM Cutoff Passed:</strong> Submissions for {nextWorkingDay.label} are locked and queued for morning Zoho sync at 8:45 AM. Any new tasks added will apply to the subsequent working day.
+                <strong>8:30 AM Cutoff Passed:</strong> Submissions for {nextWorkingDay.label} are locked and queued for morning Zoho sync at 8:45 AM. Next day&apos;s planning will open at 9:00 AM.
               </span>
             </div>
           )}

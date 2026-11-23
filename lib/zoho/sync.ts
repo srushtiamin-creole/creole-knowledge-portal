@@ -7,6 +7,7 @@ import {
   stripHtml,
   buildZohoTaskDeepLink,
   parseDurationToMinutes,
+  parseZohoTimesheetHours,
   extractPlannedMinutesFromTask,
 } from './client';
 import {
@@ -310,8 +311,8 @@ export async function syncLiveZohoTasks(forceRefresh = false): Promise<{
           const plannedMins = extractPlannedMinutesFromTask(raw.duration, raw.work, raw.name);
           let actualMins = 0;
           if (raw.log_hours) {
-            const billableMins = parseDurationToMinutes(raw.log_hours.billable_hours);
-            const nonBillableMins = parseDurationToMinutes(raw.log_hours.non_billable_hours);
+            const billableMins = parseZohoTimesheetHours(raw.log_hours.billable_hours);
+            const nonBillableMins = parseZohoTimesheetHours(raw.log_hours.non_billable_hours);
             const totalMins = billableMins + nonBillableMins;
             if (totalMins > 0) {
               actualMins = Math.round(totalMins);
@@ -422,20 +423,46 @@ export async function syncLiveZohoTasks(forceRefresh = false): Promise<{
             console.warn(`[ZohoSync] Comments fetch error for ${taskId}:`, commErr);
           }
 
-          // Run evaluation heuristics on live task
-          const evalResult = await evaluateZohoTask({
-            taskName,
-            taskDescription,
-            projectName,
-            plannedMinutes: plannedMins || 240,
-            actualMinutes: actualMins,
-            zohoStatus: statusName,
-            isQAReview,
-            comments: taskComments.map((c) => `${c.author}: ${c.content}`),
-            userExperienceYears: yearsOfExp,
-            seniorityLevel,
-            aiSubscriptions,
-          }, { useAi: false });
+          // Check if task already has an evaluation in database (single source of truth)
+          let evalResult: any = null;
+          const { data: dbTaskRecord } = await supabaseAdmin
+            .from('zoho_tasks')
+            .select('id, zoho_task_evaluations(*)')
+            .eq('zoho_task_id', taskId)
+            .maybeSingle();
+
+          const existingEval = dbTaskRecord?.zoho_task_evaluations?.[0];
+          if (existingEval && existingEval.overall_score != null) {
+            evalResult = {
+              overallScore: existingEval.overall_score > 10 ? existingEval.overall_score / 10 : existingEval.overall_score,
+              timeScore: existingEval.time_score != null ? (existingEval.time_score > 10 ? existingEval.time_score / 10 : existingEval.time_score) : 10,
+              commentQualityScore: existingEval.comment_quality_score != null ? (existingEval.comment_quality_score > 10 ? existingEval.comment_quality_score / 10 : existingEval.comment_quality_score) : 8.5,
+              workMatchScore: existingEval.comment_quality_score != null ? (existingEval.comment_quality_score > 10 ? existingEval.comment_quality_score / 10 : existingEval.comment_quality_score) : 8.5,
+              complexityScore: existingEval.complexity_score != null ? (existingEval.complexity_score > 10 ? existingEval.complexity_score / 10 : existingEval.complexity_score) : 8.0,
+              repetitionScore: existingEval.repetition_score != null ? (existingEval.repetition_score > 10 ? existingEval.repetition_score / 10 : existingEval.repetition_score) : 10.0,
+              timeAssessmentLabel: existingEval.time_assessment_label || 'ON_TIME',
+              timeVarianceMinutes: existingEval.time_variance_minutes || 0,
+              isRepetitive: existingEval.is_repetitive || false,
+              summaryFeedback: existingEval.summary_feedback,
+              strengths: existingEval.strengths || [],
+              improvements: existingEval.improvements || [],
+              aiModelUsed: existingEval.ai_model_used || 'database-stored',
+            };
+          } else {
+            evalResult = await evaluateZohoTask({
+              taskName,
+              taskDescription,
+              projectName,
+              plannedMinutes: plannedMins || 240,
+              actualMinutes: actualMins,
+              zohoStatus: statusName,
+              isQAReview,
+              comments: taskComments.map((c) => `${c.author}: ${c.content}`),
+              userExperienceYears: yearsOfExp,
+              seniorityLevel,
+              aiSubscriptions,
+            }, { useAi: false });
+          }
 
           scoreSum += evalResult.overallScore;
 
@@ -468,19 +495,29 @@ export async function syncLiveZohoTasks(forceRefresh = false): Promise<{
           dateGroups.get(item.taskDate)!.push(item);
         }
 
+        const { data: userDbDailyEvals } = await supabaseAdmin
+          .from('zoho_daily_evaluations')
+          .select('*')
+          .eq('user_id', authUser.id);
+
         const dailyEvaluations = Array.from(dateGroups.entries())
           .sort((a, b) => b[0].localeCompare(a[0])) // latest date first
           .map(([date, tList]) => {
-            const dayScoreSum = tList.reduce((acc, t) => acc + (t.evaluation?.overallScore || 85), 0);
+            const storedDaily = userDbDailyEvals?.find((d) => d.evaluation_date === date);
+            const dayScoreSum = tList.reduce((acc, t) => acc + (t.evaluation?.overallScore || 8.5), 0);
+            const fallbackDayScore = tList.length > 0 ? Math.round((dayScoreSum / tList.length) * 10) / 10 : 8.5;
+            const dayScore = storedDaily && storedDaily.daily_score != null
+              ? (storedDaily.daily_score > 10 ? storedDaily.daily_score / 10 : storedDaily.daily_score)
+              : fallbackDayScore;
             return {
               date,
-              dayScore: tList.length > 0 ? Math.round(dayScoreSum / tList.length) : 85,
-              summary: `Completed ${tList.length} task(s) on ${date}.`,
+              dayScore,
+              summary: storedDaily?.daily_summary || `Completed ${tList.length} task(s) on ${date}.`,
               tasks: tList,
             };
           });
 
-        const avgScore = taskItems.length > 0 ? Math.round(scoreSum / taskItems.length) : 85;
+        const avgScore = taskItems.length > 0 ? Math.min(100, Math.round((scoreSum / taskItems.length) * 10)) : 85;
 
         syncedSummaries.push({
           userId: authUser.id,

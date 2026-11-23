@@ -9,6 +9,7 @@ import {
   stripHtml,
   buildZohoTaskDeepLink,
   parseDurationToMinutes,
+  parseZohoTimesheetHours,
   extractPlannedMinutesFromTask,
 } from './client';
 import { evaluateZohoTask } from './evaluator';
@@ -368,8 +369,8 @@ export async function runDailyZohoEvaluationCron(
         let actualMins = 0;
 
         if (raw.log_hours) {
-          const billableMins = parseDurationToMinutes(raw.log_hours.billable_hours);
-          const nonBillableMins = parseDurationToMinutes(raw.log_hours.non_billable_hours);
+          const billableMins = parseZohoTimesheetHours(raw.log_hours.billable_hours);
+          const nonBillableMins = parseZohoTimesheetHours(raw.log_hours.non_billable_hours);
           const totalMins = billableMins + nonBillableMins;
           if (totalMins > 0) {
             actualMins = Math.round(totalMins);

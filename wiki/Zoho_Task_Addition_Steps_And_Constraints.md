@@ -7,13 +7,16 @@
 ## 1. Timing & Submission Cutoff Constraints
 
 * **Cutoff Time**: **Strictly 08:30 AM IST (Asia/Kolkata)** on the target work date.
+* **Planning Window for Tomorrow**:
+  * Opens daily at **09:00 AM IST** on the previous working day.
+  * Developers have from **09:00 AM today until 08:30 AM tomorrow morning** to add and edit tasks for tomorrow.
 * **Server-Side Enforcement (`isPastCutoffIST`)**:
   * **Today's Date**: If current IST time $\ge$ 08:30 AM, submissions and edits are **locked** (HTTP 403: *"8:30 AM Cutoff Passed. Task submissions for this target date are closed."*).
   * **Past Dates**: Permanently **locked**.
-  * **Future Dates**: **Open** (developers can plan tasks ahead of time anytime).
+  * **Future Dates**: **Open** (developers can plan tasks ahead of time from 09:00 AM onwards).
 * **Next Working Day Auto-Detection**:
-  * Monday through Thursday $\rightarrow$ Target date defaults to the next calendar day.
-  * Friday through Sunday $\rightarrow$ Target date automatically defaults to next **Monday**.
+  * Before 09:00 AM on weekdays $\rightarrow$ Target date is **today** (locked after 08:30 AM while morning sync processes).
+  * At and after 09:00 AM on weekdays $\rightarrow$ Target date flips to **tomorrow** (or next **Monday** if Friday).
 
 ---
 
@@ -105,7 +108,7 @@ Source: `lib/zoho/task-quality-validator.ts`
   * `zoho_status = 'Planned'`
   * `sync_status = 'queued'`
   * `zoho_task_id = 'temp_...'`
-* The task appears in your planned list and can be edited or deleted until the **08:30 AM cutoff**.
+* The task appears in your planned list and can be edited or deleted until the **09:00 AM cutoff**.
 
 ### Step 7: Automatic Synchronization & Zero-Task Scaffolding (08:45 AM)
 * At **08:45 AM IST**, the automated cron (or admin clicking **Sync Queued to Zoho**) discovers active Zoho Projects.

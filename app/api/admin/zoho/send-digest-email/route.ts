@@ -8,6 +8,7 @@ import {
   fetchZohoTaskDetails,
   stripHtml,
   parseDurationToMinutes,
+  parseZohoTimesheetHours,
   extractPlannedMinutesFromTask,
 } from '@/lib/zoho/client';
 import { generateDynamicPerformanceSummary, evaluateWorkAndCommentMatch } from '@/lib/zoho/heuristics';
@@ -166,8 +167,8 @@ export async function POST(request: Request) {
         const plannedMins = extractPlannedMinutesFromTask(raw.duration, raw.work, raw.name);
         let actualMins = 0;
         if (raw.log_hours) {
-          const billableMins = parseDurationToMinutes(raw.log_hours.billable_hours);
-          const nonBillableMins = parseDurationToMinutes(raw.log_hours.non_billable_hours);
+          const billableMins = parseZohoTimesheetHours(raw.log_hours.billable_hours);
+          const nonBillableMins = parseZohoTimesheetHours(raw.log_hours.non_billable_hours);
           actualMins = billableMins + nonBillableMins;
         }
 
@@ -241,7 +242,10 @@ export async function POST(request: Request) {
       }
 
       if (userTaskCount > 0) {
-        const dailyScore = Number((userScoreSum / userTaskCount).toFixed(1));
+        const dbEval = dbDailyEvals?.find((e) => e.user_id === authUser.id);
+        const dailyScore = dbEval && dbEval.daily_score != null
+          ? Number((dbEval.daily_score > 10 ? dbEval.daily_score / 10 : dbEval.daily_score).toFixed(1))
+          : Number((userScoreSum / userTaskCount).toFixed(1));
         const dynamicSummary = generateDynamicPerformanceSummary({
           taskDescription: 'Daily engineering tasks and progress comments.',
           comments: [],
@@ -265,7 +269,7 @@ export async function POST(request: Request) {
           totalPlannedHours: Math.round(userPlannedHours * 100) / 100,
           totalActualHours: Math.round(userActualHours * 100) / 100,
           dailyScore,
-          reason: dynamicSummary.performanceSummary,
+          reason: dbEval?.daily_summary || dynamicSummary.performanceSummary,
           importantNotes: Array.from(new Set(userImprovements)).slice(0, 3),
           taskStatuses: userTaskStatuses,
         };

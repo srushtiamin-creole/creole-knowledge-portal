@@ -60,6 +60,18 @@ flowchart TD
     DB_TASKS --> USER_UI
 ```
 
+### 1.3 Single Source of Truth Evaluation Invariant
+To ensure 100% data consistency across all views:
+1. **Calculate Once, Store in DB**:
+   - Scores are computed once during nightly ingestion or evaluation cron and persisted to `zoho_daily_evaluations` (`daily_score`, `daily_summary`) and `zoho_task_evaluations` (`overall_score`, `time_score`, `comment_quality_score`, `complexity_score`, `repetition_score`).
+2. **All Consumers Read Stored Scores**:
+   - **Admin Screen 1 & 2** (`/api/admin/zoho/users`): Directly reads stored task & daily evaluations.
+   - **User Dashboard** (`/api/user/zoho/my-evaluations`): Directly reads stored task & daily evaluations.
+   - **Evaluation Email** (`/api/admin/zoho/send-evaluation-email`): Reads stored task & daily evaluations directly.
+   - **Digest Email** (`/api/admin/zoho/send-digest-email`): Reads stored daily evaluations directly.
+   - **Live Sync** (`lib/zoho/sync.ts`): Reuses stored task & daily evaluations if already present in the database.
+3. **No Drift**: No consumer recalculates with differing ad-hoc weights when an authoritative record exists in `zoho_daily_evaluations` or `zoho_task_evaluations`.
+
 ---
 
 ## 2. Zoho API Integration (Free Tier) & Synchronization

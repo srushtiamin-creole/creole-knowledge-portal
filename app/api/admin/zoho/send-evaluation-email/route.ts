@@ -8,6 +8,7 @@ import {
   fetchZohoTaskDetails,
   stripHtml,
   parseDurationToMinutes,
+  parseZohoTimesheetHours,
 } from '@/lib/zoho/client';
 import { generateDynamicPerformanceSummary, evaluateWorkAndCommentMatch } from '@/lib/zoho/heuristics';
 import { formatDateYYYYMMDD, formatUserName } from '@/lib/zoho/service';
@@ -104,7 +105,123 @@ export async function POST(request: Request) {
         continue;
       }
 
-      // Fetch open tasks
+      // Check if evaluation already exists in database (single source of truth)
+      const { data: dbDaily } = await supabaseAdmin
+        .from('zoho_daily_evaluations')
+        .select('*')
+        .eq('user_id', authUser.id)
+        .eq('evaluation_date', targetDate)
+        .maybeSingle();
+
+      const { data: dbTasks } = await supabaseAdmin
+        .from('zoho_tasks')
+        .select(`
+          *,
+          zoho_task_evaluations (*)
+        `)
+        .eq('user_id', authUser.id)
+        .eq('task_date', targetDate);
+
+      let userPlannedHours = 0;
+      let userActualHours = 0;
+      let userDoneTasks = 0;
+      let userDelayedTasks = 0;
+      let userQATasks = 0;
+      let scoreSum = 0;
+      const userEmailTasks: TaskEmailItem[] = [];
+      const userStrengths: string[] = [];
+      const userImprovements: string[] = [];
+
+      // If already evaluated in database, use authoritative database records directly
+      if (dbTasks && dbTasks.length > 0) {
+        for (const t of dbTasks) {
+          const raw = t.zoho_task_evaluations?.[0];
+          const plannedHours = Number(t.planned_hours) || 0;
+          const actualHours = Number(t.actual_hours) || 0;
+          userPlannedHours += plannedHours;
+          userActualHours += actualHours;
+
+          const st = (t.zoho_status || '').toLowerCase();
+          const isDone = st.includes('completed') || st.includes('closed') || (st.includes('done') && !st.includes('qa'));
+          const isDelayed = st.includes('delay') || st.includes('overdue') || st.includes('hold');
+          const isQAReview = Boolean(t.is_qa_review || st.includes('qa') || st.includes('review'));
+
+          if (isDone) userDoneTasks++;
+          if (isDelayed) userDelayedTasks++;
+          if (isQAReview) userQATasks++;
+
+          const rawOverall = raw?.overall_score != null
+            ? (raw.overall_score > 10 ? raw.overall_score : raw.overall_score * 10)
+            : 85;
+          const rawTime = raw?.time_score != null
+            ? (raw.time_score > 10 ? raw.time_score : raw.time_score * 10)
+            : 100;
+          const rawWork = raw?.comment_quality_score != null
+            ? (raw.comment_quality_score > 10 ? raw.comment_quality_score : raw.comment_quality_score * 10)
+            : 85;
+
+          scoreSum += rawOverall / 10;
+
+          userEmailTasks.push({
+            taskName: t.task_name,
+            projectName: t.project_name || 'General Project',
+            plannedHours,
+            actualHours,
+            status: t.zoho_status || 'In Progress',
+            timeAssessmentLabel: raw?.time_assessment_label || 'ON_TIME',
+            timeScore: Math.round(rawTime),
+            workMatchScore: Math.round(rawWork),
+            score: Math.round(rawOverall),
+            feedback: raw?.summary_feedback || 'Completed task.',
+            whereLacked: raw?.where_lacked,
+            whereToImprove: raw?.where_to_improve,
+            improvementItems: raw?.improvements || [],
+          });
+
+          if (raw?.strengths && Array.isArray(raw.strengths)) {
+            userStrengths.push(...raw.strengths);
+          }
+          if (raw?.improvements && Array.isArray(raw.improvements)) {
+            userImprovements.push(...raw.improvements);
+          }
+        }
+
+        const dailyScore = dbDaily?.daily_score != null
+          ? (dbDaily.daily_score > 10 ? Number((dbDaily.daily_score / 10).toFixed(1)) : Number(dbDaily.daily_score.toFixed(1)))
+          : (userEmailTasks.length > 0 ? Number((scoreSum / userEmailTasks.length).toFixed(1)) : 8.5);
+
+        const dailySummary = dbDaily?.daily_summary || `Completed ${userDoneTasks}/${dbTasks.length} task(s) on ${targetDate}. Logged ${userActualHours}h vs ${userPlannedHours}h planned. Average daily performance score: ${dailyScore}/10.`;
+
+        const payload: DailyEvaluationEmailPayload = {
+          userName: fullName,
+          userEmail: email,
+          userRole: (profile?.current_role as string) || (profile?.role as string) || 'Developer',
+          date: targetDate,
+          dailyScore: Math.round(dailyScore * 10),
+          totalPlannedHours: Math.round(userPlannedHours * 100) / 100,
+          totalActualHours: Math.round(userActualHours * 100) / 100,
+          taskCount: dbTasks.length,
+          doneTasks: userDoneTasks,
+          delayedTasks: userDelayedTasks,
+          qaTasks: userQATasks,
+          dailySummary,
+          strengths: Array.from(new Set(userStrengths)).slice(0, 3),
+          improvements: Array.from(new Set(userImprovements)).slice(0, 3),
+          tasks: userEmailTasks,
+        };
+
+        const result = await sendDailyEvaluationEmail(payload, seniorEmails);
+        if (result.success) {
+          results.push({ userId, email, success: true });
+          successCount++;
+        } else {
+          results.push({ userId, email, success: false, error: result.error });
+          failedCount++;
+        }
+        continue;
+      }
+
+      // Fallback: If not in DB yet, fetch open tasks directly from Zoho API
       const rawTasks = await fetchZohoUserTasks(token, portalId, matchedZohoUser.id, 'open', 100);
 
       // Filter strictly for targetDate
@@ -162,12 +279,8 @@ export async function POST(request: Request) {
         let actualMins = 0;
 
         if (task.log_hours) {
-          const billableMins = typeof task.log_hours.billable_hours === 'string'
-            ? parseDurationToMinutes(task.log_hours.billable_hours)
-            : (Number(task.log_hours.billable_hours) || 0) * 60;
-          const nonBillableMins = typeof task.log_hours.non_billable_hours === 'string'
-            ? parseDurationToMinutes(task.log_hours.non_billable_hours)
-            : (Number(task.log_hours.non_billable_hours) || 0) * 60;
+          const billableMins = parseZohoTimesheetHours(task.log_hours.billable_hours);
+          const nonBillableMins = parseZohoTimesheetHours(task.log_hours.non_billable_hours);
           const totalMins = billableMins + nonBillableMins;
           if (totalMins > 0) {
             actualMins = Math.round(totalMins);
