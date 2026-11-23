@@ -122,4 +122,35 @@ describe('User Zoho Evaluations API (/api/user/zoho/my-evaluations)', () => {
     expect(task.evaluation).toBeDefined();
     expect(task.evaluation.overallScore).toBe(9.2);
   });
+
+  it('only displays days that have been evaluated and excludes un-evaluated or future days', async () => {
+    const mixedTasks = [
+      ...mockDbTasks,
+      {
+        id: 'db-task-future',
+        zoho_task_id: 'zt-future',
+        zoho_project_id: 'zp-201',
+        project_name: 'Test Project',
+        task_name: 'Planned Task for Tomorrow',
+        task_description: 'Future work not yet evaluated',
+        zoho_status: 'Planned',
+        planned_hours: 4,
+        actual_hours: 0,
+        task_date: '2026-11-24',
+        zoho_task_comments: [],
+        zoho_task_evaluations: [],
+      },
+    ];
+
+    queryBuilderResult = { data: mixedTasks, error: null };
+    const req = new Request('http://localhost:3000/api/user/zoho/my-evaluations?type=range&startDate=2026-10-25&endDate=2026-11-30');
+    const response = await GET(req);
+    expect(response.status).toBe(200);
+
+    const json = await response.json();
+    expect(json.evaluation).toBeDefined();
+    // Only the evaluated day (2026-10-28) is included; future/un-evaluated 2026-11-24 is excluded
+    expect(json.evaluation.dailyEvaluations).toHaveLength(1);
+    expect(json.evaluation.dailyEvaluations[0].date).toBe('2026-10-28');
+  });
 });

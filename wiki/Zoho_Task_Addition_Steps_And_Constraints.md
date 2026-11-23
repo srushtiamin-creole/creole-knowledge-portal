@@ -7,16 +7,13 @@
 ## 1. Timing & Submission Cutoff Constraints
 
 * **Cutoff Time**: **Strictly 08:30 AM IST (Asia/Kolkata)** on the target work date.
-* **Planning Window for Tomorrow**:
-  * Opens daily at **09:00 AM IST** on the previous working day.
-  * Developers have from **09:00 AM today until 08:30 AM tomorrow morning** to add and edit tasks for tomorrow.
 * **Server-Side Enforcement (`isPastCutoffIST`)**:
   * **Today's Date**: If current IST time $\ge$ 08:30 AM, submissions and edits are **locked** (HTTP 403: *"8:30 AM Cutoff Passed. Task submissions for this target date are closed."*).
   * **Past Dates**: Permanently **locked**.
-  * **Future Dates**: **Open** (developers can plan tasks ahead of time from 09:00 AM onwards).
+  * **Future Dates**: **Open** (developers can plan tasks ahead of time anytime).
 * **Next Working Day Auto-Detection**:
-  * Before 09:00 AM on weekdays $\rightarrow$ Target date is **today** (locked after 08:30 AM while morning sync processes).
-  * At and after 09:00 AM on weekdays $\rightarrow$ Target date flips to **tomorrow** (or next **Monday** if Friday).
+  * Monday through Thursday $\rightarrow$ Target date defaults to the next calendar day.
+  * Friday through Sunday $\rightarrow$ Target date automatically defaults to next **Monday**.
 
 ---
 
@@ -108,7 +105,7 @@ Source: `lib/zoho/task-quality-validator.ts`
   * `zoho_status = 'Planned'`
   * `sync_status = 'queued'`
   * `zoho_task_id = 'temp_...'`
-* The task appears in your planned list and can be edited or deleted until the **09:00 AM cutoff**.
+* The task appears in your planned list and can be edited or deleted until the **08:30 AM cutoff**.
 
 ### Step 7: Automatic Synchronization & Zero-Task Scaffolding (08:45 AM)
 * At **08:45 AM IST**, the automated cron (or admin clicking **Sync Queued to Zoho**) discovers active Zoho Projects.
@@ -170,3 +167,15 @@ Source: `app/api/admin/zoho/users/route.ts` & `lib/zoho/cron.ts`
 * **One-Time Finalization**: Once a task's daily evaluation is conducted and stored in `zoho_task_evaluations` / `zoho_daily_evaluations` during the 7:00 PM cutoff, it is **frozen permanently**.
 * **Zero Retroactive Alterations**: Any subsequent changes made in Zoho Projects after that day (such as logging missing hours the next day, modifying descriptions, or appending comments after the evaluation date) are **completely ignored** by the evaluation engine.
 * **Locked Historical Snapshots**: For all past dates (`task_date < today`), the API serves the immutable historical snapshot scores (`overall_score`, `time_score`, `comment_quality_score`, `summary_feedback`), ensuring daily performance records and historical digest rankings remain 100% stable and audit-proof.
+
+---
+
+## 11. User Evaluation Visibility Rule (Evaluated Days Only)
+
+Source: `app/api/user/zoho/my-evaluations/route.ts` & `app/dashboard/zoho-evaluation/page.tsx`
+
+* **Evaluated Days Only**: In the User Evaluation view (`?view=evaluation`), tasks and day cards are **only displayed after** that day's tasks have been evaluated and the evaluation report/email is published.
+* **Separation of Concerns (Planner vs. Evaluation)**:
+  * Planned tasks for tomorrow (or future dates) belong strictly in the **Next-Day Planner** (`?view=planner`).
+  * Un-evaluated days (today and future dates) are suppressed from the Evaluation tab, preventing premature `0.0/10` scores and protecting user weekly averages from being diluted by un-worked tasks.
+* **Post-Evaluation Publishing**: Once the daily cron runs at 08:30 AM IST (or evening cutoff) and completes the evaluation, that day automatically becomes visible in the user's Evaluation tab with its finalized score and audit breakdown.

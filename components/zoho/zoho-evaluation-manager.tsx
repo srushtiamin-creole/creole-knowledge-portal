@@ -70,6 +70,15 @@ export default function ZohoEvaluationManager() {
   // Zoho-style Date Selection (Week, Month, Range, Day)
   const [dateSelection, setDateSelection] = useState<DateRangeSelection>(getDefaultWeekSelection);
 
+  const todayStr = React.useMemo(() => {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+  }, []);
+
   // Quick search filter for user email list
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -659,24 +668,36 @@ export default function ZohoEvaluationManager() {
                       </h3>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setActiveDailyEval({
-                          day,
-                          userName: selectedUser.name,
-                          userRole: selectedUser.role,
-                        })
-                      }
-                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800/60 hover:bg-purple-100 dark:hover:bg-purple-900/50 transition-all cursor-pointer shadow-2xs hover:shadow-xs group"
-                      title={`View complete daily evaluation audit for ${day.date}`}
-                    >
-                      <Sparkles className="w-3.5 h-3.5 text-purple-500 group-hover:scale-110 transition-transform" />
-                      <span>Daily Evaluation</span>
-                      <span className="font-black px-1.5 py-0.5 rounded bg-purple-100 dark:bg-purple-900/60 text-purple-800 dark:text-purple-200">
-                        {(day.dayScore > 10 ? day.dayScore / 10 : day.dayScore).toFixed(1)}/10
+                    {day.date > todayStr ? (
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800/60 shadow-2xs">
+                        <Clock className="w-3.5 h-3.5 text-blue-500" />
+                        <span>Planned Tasks</span>
                       </span>
-                    </button>
+                    ) : day.dayScore === 0 ? (
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60 shadow-2xs">
+                        <Clock className="w-3.5 h-3.5 text-amber-500" />
+                        <span>Evaluation Pending</span>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setActiveDailyEval({
+                            day,
+                            userName: selectedUser.name,
+                            userRole: selectedUser.role,
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800/60 hover:bg-purple-100 dark:hover:bg-purple-900/50 transition-all cursor-pointer shadow-2xs hover:shadow-xs group"
+                        title={`View complete daily evaluation audit for ${day.date}`}
+                      >
+                        <Sparkles className="w-3.5 h-3.5 text-purple-500 group-hover:scale-110 transition-transform" />
+                        <span>Daily Evaluation</span>
+                        <span className="font-black px-1.5 py-0.5 rounded bg-purple-100 dark:bg-purple-900/60 text-purple-800 dark:text-purple-200">
+                          {(day.dayScore > 10 ? day.dayScore / 10 : day.dayScore).toFixed(1)}/10
+                        </span>
+                      </button>
+                    )}
                   </div>
 
                   {/* Tasks for this day - Only Project Name and Task Title */}

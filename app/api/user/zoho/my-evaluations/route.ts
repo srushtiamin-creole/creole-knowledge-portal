@@ -49,6 +49,13 @@ export async function GET(request: Request) {
       endDate,
     });
 
+    const todayStr = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+
     let myData: ZohoUserSummary | undefined;
 
     const userEmail = user?.email?.toLowerCase().trim() || searchParams.get('email')?.toLowerCase().trim() || undefined;
@@ -211,6 +218,7 @@ export async function GET(request: Request) {
             const storedOverallScore = raw?.overall_score != null
               ? (raw.overall_score > 10 ? raw.overall_score / 10 : raw.overall_score)
               : null;
+            const isStoredEval = Boolean(raw && typeof raw.overall_score === 'number' && t.task_date <= todayStr);
             const complexityScore = raw?.complexity_score != null
               ? (raw.complexity_score > 10 ? raw.complexity_score / 10 : raw.complexity_score)
               : 8.0;
@@ -301,6 +309,7 @@ export async function GET(request: Request) {
                   ],
               improvements: raw?.improvements?.length ? raw.improvements : dyn.improvementItems,
               aiModelUsed: raw?.ai_model_used || 'engineering-rule-engine',
+              isEvaluated: isStoredEval,
             };
 
             return {
@@ -337,6 +346,7 @@ export async function GET(request: Request) {
           let tillDateDelayed = 0;
           let tillDateTotalHours = 0;
           let tillDateScoreSum = 0;
+          let evaluatedTillDateCount = 0;
 
           const upToDateDaysMap = new Map<string, ZohoTaskItem[]>();
           for (const item of mappedUpToDateTasks) {
@@ -345,7 +355,10 @@ export async function GET(request: Request) {
             upToDateDaysMap.get(date)!.push(item);
 
             tillDateTotalHours += item.actualHours || 0;
-            tillDateScoreSum += (item.evaluation?.overallScore || 0) * 10;
+            if (item.evaluation?.isEvaluated) {
+              tillDateScoreSum += (item.evaluation?.overallScore || 0) * 10;
+              evaluatedTillDateCount++;
+            }
             if (item.evaluation?.timeAssessmentLabel === 'OVERDUE') tillDateDelayed++;
 
             const st = (item.zohoStatus || '').toLowerCase();
@@ -361,20 +374,28 @@ export async function GET(request: Request) {
             }
           }
 
-          const allDailyEvaluationsUpToDate = Array.from(upToDateDaysMap.entries()).map(([date, tList]) => {
-            const storedDaily = userDailyEvals.find((d) => d.evaluation_date === date);
-            const dayScoreSum = tList.reduce((sum, it) => sum + (it.evaluation?.overallScore || 0), 0);
-            const fallbackDayScore = tList.length > 0 ? Math.round((dayScoreSum / tList.length) * 10) / 10 : 8.5;
-            const dayScore = storedDaily && storedDaily.daily_score != null
-              ? (storedDaily.daily_score > 10 ? storedDaily.daily_score / 10 : storedDaily.daily_score)
-              : fallbackDayScore;
-            return {
-              date,
-              dayScore,
-              summary: storedDaily?.daily_summary || `Completed ${tList.length} task(s) on ${date}.`,
-              tasks: tList,
-            };
-          });
+          const allDailyEvaluationsUpToDate = Array.from(upToDateDaysMap.entries())
+            .filter(([date, tList]) => {
+              if (date > todayStr) return false;
+              const storedDaily = userDailyEvals.find((d) => d.evaluation_date === date);
+              if (storedDaily && storedDaily.daily_score != null) return true;
+              return tList.some((t) => t.evaluation?.isEvaluated);
+            })
+            .map(([date, tList]) => {
+              const storedDaily = userDailyEvals.find((d) => d.evaluation_date === date);
+              const dayScoreSum = tList.reduce((sum, it) => sum + (it.evaluation?.overallScore || 0), 0);
+              const fallbackDayScore = tList.length > 0 ? Math.round((dayScoreSum / tList.length) * 10) / 10 : 8.5;
+              const dayScore = storedDaily && storedDaily.daily_score != null
+                ? (storedDaily.daily_score > 10 ? storedDaily.daily_score / 10 : storedDaily.daily_score)
+                : fallbackDayScore;
+              return {
+                date,
+                dayScore,
+                summary: storedDaily?.daily_summary || `Completed ${tList.length} task(s) on ${date}.`,
+                tasks: tList,
+                isEvaluated: true,
+              };
+            });
 
           // 2. Active tasks strictly within date range
           const activeTasks = mappedUpToDateTasks.filter((t) => t.taskDate >= dateRange.start && t.taskDate <= dateRange.end);
@@ -385,6 +406,7 @@ export async function GET(request: Request) {
           let activeDelayed = 0;
           let activeTotalHours = 0;
           let activeScoreSum = 0;
+          let evaluatedActiveTasksCount = 0;
 
           const activeDaysMap = new Map<string, ZohoTaskItem[]>();
           for (const item of activeTasks) {
@@ -393,7 +415,10 @@ export async function GET(request: Request) {
             activeDaysMap.get(date)!.push(item);
 
             activeTotalHours += item.actualHours || 0;
-            activeScoreSum += (item.evaluation?.overallScore || 0) * 10;
+            if (item.evaluation?.isEvaluated) {
+              activeScoreSum += (item.evaluation?.overallScore || 0) * 10;
+              evaluatedActiveTasksCount++;
+            }
             if (item.evaluation?.timeAssessmentLabel === 'OVERDUE') activeDelayed++;
 
             const st = (item.zohoStatus || '').toLowerCase();
@@ -409,20 +434,38 @@ export async function GET(request: Request) {
             }
           }
 
-          const dailyEvaluations = Array.from(activeDaysMap.entries()).map(([date, tList]) => {
-            const storedDaily = userDailyEvals.find((d) => d.evaluation_date === date);
-            const dayScoreSum = tList.reduce((sum, it) => sum + (it.evaluation?.overallScore || 0), 0);
-            const fallbackDayScore = tList.length > 0 ? Math.round((dayScoreSum / tList.length) * 10) / 10 : 8.5;
-            const dayScore = storedDaily && storedDaily.daily_score != null
-              ? (storedDaily.daily_score > 10 ? storedDaily.daily_score / 10 : storedDaily.daily_score)
-              : fallbackDayScore;
-            return {
-              date,
-              dayScore, // strictly 0.0 - 10.0 scale!
-              summary: storedDaily?.daily_summary || `Completed ${tList.length} task(s) on ${date}.`,
-              tasks: tList,
-            };
-          });
+          // Rule: In user evaluation view, only show days that have actually been evaluated!
+          // Future dates or un-evaluated days are excluded until their evaluation runs and email is sent.
+          const dailyEvaluations = Array.from(activeDaysMap.entries())
+            .filter(([date, tList]) => {
+              if (date > todayStr) return false;
+              const storedDaily = userDailyEvals.find((d) => d.evaluation_date === date);
+              if (storedDaily && storedDaily.daily_score != null) return true;
+              return tList.some((t) => t.evaluation?.isEvaluated);
+            })
+            .map(([date, tList]) => {
+              const storedDaily = userDailyEvals.find((d) => d.evaluation_date === date);
+              const dayScoreSum = tList.reduce((sum, it) => sum + (it.evaluation?.overallScore || 0), 0);
+              const fallbackDayScore = tList.length > 0 ? Math.round((dayScoreSum / tList.length) * 10) / 10 : 8.5;
+              const dayScore = storedDaily && storedDaily.daily_score != null
+                ? (storedDaily.daily_score > 10 ? storedDaily.daily_score / 10 : storedDaily.daily_score)
+                : fallbackDayScore;
+              return {
+                date,
+                dayScore, // strictly 0.0 - 10.0 scale!
+                summary: storedDaily?.daily_summary || `Completed ${tList.length} task(s) on ${date}.`,
+                tasks: tList,
+                isEvaluated: true,
+              };
+            });
+
+          const filterWeeklyAvg = evaluatedActiveTasksCount > 0
+            ? Math.round(activeScoreSum / evaluatedActiveTasksCount)
+            : (evaluatedTillDateCount > 0 ? Math.round(tillDateScoreSum / evaluatedTillDateCount) : 85);
+
+          const tillDateWeeklyAvg = evaluatedTillDateCount > 0
+            ? Math.round(tillDateScoreSum / evaluatedTillDateCount)
+            : 85;
 
           myData = {
             userId: targetUserId || 'user-db',
@@ -437,7 +480,7 @@ export async function GET(request: Request) {
               qaReviewTasks: activeQAReview,
               pendingTasks: activePending,
               delayedTasks: activeDelayed,
-              weeklyAvgScore: activeTasks.length > 0 ? Math.round(activeScoreSum / activeTasks.length) : 0,
+              weeklyAvgScore: filterWeeklyAvg,
               totalHoursLogged: Math.round(activeTotalHours * 10) / 10,
             },
             tillDateSummary: {
@@ -445,7 +488,7 @@ export async function GET(request: Request) {
               qaReviewTasks: tillDateQAReview,
               pendingTasks: tillDatePending,
               delayedTasks: tillDateDelayed,
-              weeklyAvgScore: mappedUpToDateTasks.length > 0 ? Math.round(tillDateScoreSum / mappedUpToDateTasks.length) : 85,
+              weeklyAvgScore: tillDateWeeklyAvg,
               totalHoursLogged: Math.round(tillDateTotalHours * 10) / 10,
             },
             dailyEvaluations,
