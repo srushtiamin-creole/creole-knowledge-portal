@@ -18,6 +18,7 @@ import {
   Search,
   RefreshCw,
   Sliders,
+  Send,
 } from 'lucide-react';
 import ZohoDateFilterPicker, { DateRangeSelection } from './zoho-date-filter-picker';
 import ZohoTillDateSummary from './zoho-till-date-summary';
@@ -26,6 +27,7 @@ import ZohoDailyEvaluationModal from './zoho-daily-evaluation-modal';
 import ZohoWeeklyEvaluationModal from './zoho-weekly-evaluation-modal';
 import ZohoReportModal from './zoho-report-modal';
 import { ZohoEvaluationCriteriaModal } from './zoho-evaluation-criteria-modal';
+import { ZohoPlannedTasksModal } from './zoho-planned-tasks-modal';
 import {
   ZohoUserSummary,
   ZohoTaskItem,
@@ -56,6 +58,7 @@ export default function ZohoEvaluationManager() {
   const [showWeeklyReport, setShowWeeklyReport] = useState(false);
   const [showReport, setShowReport] = useState(false);
   const [showCriteriaModal, setShowCriteriaModal] = useState(false);
+  const [showPlannedTasksModal, setShowPlannedTasksModal] = useState(false);
   const [isSyncingTasks, setIsSyncingTasks] = useState(false);
   const [queuedTasksCount, setQueuedTasksCount] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -306,24 +309,23 @@ export default function ZohoEvaluationManager() {
                 />
               </div>
 
-              {/* Sync Task Button */}
+              {/* Review & Sync Tasks Button */}
               <button
                 type="button"
-                onClick={handleSyncQueuedTasks}
-                disabled={isSyncingTasks}
-                className="text-xs font-bold px-3.5 py-2 rounded-xl bg-[#34c4f2]/10 hover:bg-[#34c4f2]/20 text-[#34c4f2] border border-[#34c4f2]/30 flex items-center gap-1.5 shadow-xs transition-all cursor-pointer active:scale-95 disabled:opacity-60 shrink-0"
-                title="Sync queued planned tasks to Zoho Projects under the current week's parent task"
+                onClick={() => setShowPlannedTasksModal(true)}
+                className="text-xs font-bold px-3.5 py-2 rounded-xl bg-[#34c4f2]/10 hover:bg-[#34c4f2]/20 text-[#34c4f2] border border-[#34c4f2]/30 flex items-center gap-1.5 shadow-xs transition-all cursor-pointer active:scale-95 shrink-0"
+                title="Review planned tasks and verify deliverables before syncing to Zoho Projects"
               >
-                <RefreshCw className={`w-3.5 h-3.5 text-[#34c4f2] ${isSyncingTasks ? 'animate-spin' : ''}`} />
-                <span>{isSyncingTasks ? 'Syncing...' : 'Sync Task'}</span>
-                {queuedTasksCount > 0 && !isSyncingTasks && (
+                <Send className="w-3.5 h-3.5 text-[#34c4f2]" />
+                <span>Review & Sync Tasks</span>
+                {queuedTasksCount > 0 && (
                   <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-[#34c4f2] text-zinc-950 ml-0.5">
                     {queuedTasksCount}
                   </span>
                 )}
               </button>
 
-              {/* Sync Live Tasks from Zoho Button */}
+              {/* Evaluation Criteria Button */}
               <button
                 type="button"
                 onClick={() => setShowCriteriaModal(true)}
@@ -332,17 +334,6 @@ export default function ZohoEvaluationManager() {
               >
                 <Sliders className="w-3.5 h-3.5 text-[#34c4f2]" />
                 <span>Evaluation Criteria</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleSyncFromZoho}
-                disabled={isSyncing}
-                className="text-xs font-bold px-3.5 py-2 rounded-xl bg-white dark:bg-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700/80 flex items-center gap-1.5 shadow-xs transition-all cursor-pointer active:scale-95 disabled:opacity-60 shrink-0"
-                title="Synchronize real-time tasks, descriptions, and hours from Zoho Projects"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 text-[#34c4f2] ${isSyncing ? 'animate-spin' : ''}`} />
-                <span>{isSyncing ? 'Syncing...' : 'Sync from Zoho'}</span>
               </button>
             </div>
           </div>
@@ -745,6 +736,18 @@ export default function ZohoEvaluationManager() {
           isOpen={showCriteriaModal}
           onClose={() => setShowCriteriaModal(false)}
           onSaved={() => void fetchUsers()}
+        />
+      )}
+
+      {/* Planned Tasks Review & Sync Modal */}
+      {showPlannedTasksModal && (
+        <ZohoPlannedTasksModal
+          isOpen={showPlannedTasksModal}
+          onClose={() => setShowPlannedTasksModal(false)}
+          onSyncComplete={() => {
+            void fetchQueuedTasksCount();
+            void fetchUsers();
+          }}
         />
       )}
     </div>

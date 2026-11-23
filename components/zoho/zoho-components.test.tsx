@@ -744,54 +744,27 @@ describe('Zoho Frontend Components', () => {
       expect(screen.getByText('Zoho Users')).toBeDefined();
     });
 
-    it('triggers sync when "Sync from Zoho" button is clicked', async () => {
-      const mockFetch = vi.fn().mockImplementation(async (url: string, opts?: any) => {
-        if (url.includes('/api/admin/zoho/sync') && opts?.method === 'POST') {
-          return {
-            ok: true,
-            json: async () => ({ success: true, lastSyncedAt: '2026-10-29T10:00:00.000Z', taskCount: 50 }),
-          };
-        }
-        if (url.includes('/api/admin/zoho/users')) {
-          return {
-            ok: true,
-            json: async () => ({ users: mockUsers, isLive: true, lastSyncedAt: '2026-10-29T10:00:00.000Z' }),
-          };
-        }
-        return { ok: true, json: async () => ({}) };
-      });
-      global.fetch = mockFetch;
-
-      render(<ZohoEvaluationManager />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Sync from Zoho')).toBeDefined();
-      });
-
-      fireEvent.click(screen.getByText('Sync from Zoho'));
-
-      await waitFor(() => {
-        expect(mockFetch).toHaveBeenCalledWith('/api/admin/zoho/sync', { method: 'POST' });
-      });
-    });
-
-    it('triggers planned task sync when "Sync Task" button is clicked', async () => {
-      const mockFetch = vi.fn().mockImplementation(async (url: string, opts?: any) => {
-        if (url.includes('/api/admin/zoho/sync-tasks') && opts?.method === 'POST') {
-          return {
-            ok: true,
-            json: async () => ({
-              success: true,
-              syncedCount: 5,
-              skippedCount: 0,
-              message: 'Successfully synchronized 5 queued task(s) to Zoho Projects.',
-            }),
-          };
-        }
+    it('opens planned tasks review modal and inspects deliverables when "Review & Sync Tasks" is clicked', async () => {
+      const mockFetch = vi.fn().mockImplementation(async (url: string) => {
         if (url.includes('/api/admin/zoho/sync-tasks')) {
           return {
             ok: true,
-            json: async () => ({ queuedCount: 5 }),
+            json: async () => ({
+              queuedCount: 2,
+              tasks: [
+                {
+                  id: 'task-1',
+                  user_id: 'user-1',
+                  user_name: 'Srushti Amin',
+                  user_email: 'srushti.amin@creolestudios.com',
+                  task_name: 'Implement OAuth Flow',
+                  task_description: 'OAuth authentication implementation scope notes.',
+                  planned_hours: 4.0,
+                  task_date: '2026-11-23',
+                  sync_status: 'queued',
+                },
+              ],
+            }),
           };
         }
         if (url.includes('/api/admin/zoho/users')) {
@@ -807,15 +780,170 @@ describe('Zoho Frontend Components', () => {
       render(<ZohoEvaluationManager />);
 
       await waitFor(() => {
-        expect(screen.getByText('Sync Task')).toBeDefined();
+        expect(screen.getByText('Review & Sync Tasks')).toBeDefined();
       });
 
-      fireEvent.click(screen.getByText('Sync Task'));
+      fireEvent.click(screen.getByText('Review & Sync Tasks'));
+
+      await waitFor(() => {
+        expect(screen.getByText('Review Planned Tasks')).toBeDefined();
+        expect(screen.getByText('Srushti Amin')).toBeDefined();
+        expect(screen.getByText('Implement OAuth Flow')).toBeDefined();
+        expect(screen.getByText('Queued (Not Added)')).toBeDefined();
+      });
+
+      // Clicking task row/title expands full info drawer
+      fireEvent.click(screen.getByText('Implement OAuth Flow'));
+
+      await waitFor(() => {
+        expect(screen.getByText('Technical Scope & Acceptance Criteria')).toBeDefined();
+      });
+    });
+
+    it('triggers planned task sync when confirming inside review modal', async () => {
+      const mockFetch = vi.fn().mockImplementation(async (url: string, opts?: any) => {
+        if (url.includes('/api/admin/zoho/sync-tasks') && opts?.method === 'POST') {
+          return {
+            ok: true,
+            json: async () => ({
+              success: true,
+              syncedCount: 1,
+              skippedCount: 0,
+              message: 'Successfully synchronized 1 queued task(s) to Zoho Projects.',
+            }),
+          };
+        }
+        if (url.includes('/api/admin/zoho/sync-tasks')) {
+          return {
+            ok: true,
+            json: async () => ({
+              queuedCount: 1,
+              tasks: [
+                {
+                  id: 'task-1',
+                  user_id: 'user-1',
+                  user_email: 'srushti.amin@creolestudios.com',
+                  task_name: 'Implement OAuth Flow',
+                  task_description: 'OAuth authentication implementation scope notes.',
+                  planned_hours: 4.0,
+                  task_date: '2026-11-23',
+                  sync_status: 'queued',
+                },
+              ],
+            }),
+          };
+        }
+        if (url.includes('/api/admin/zoho/users')) {
+          return {
+            ok: true,
+            json: async () => ({ users: mockUsers }),
+          };
+        }
+        return { ok: true, json: async () => ({}) };
+      });
+      global.fetch = mockFetch;
+
+      render(<ZohoEvaluationManager />);
+
+      await waitFor(() => {
+        expect(screen.getByText('Review & Sync Tasks')).toBeDefined();
+      });
+
+      fireEvent.click(screen.getByText('Review & Sync Tasks'));
+
+      await waitFor(() => {
+        expect(screen.getByText('Sync 1 Queued to Zoho')).toBeDefined();
+      });
+
+      fireEvent.click(screen.getByText('Sync 1 Queued to Zoho'));
 
       await waitFor(() => {
         expect(mockFetch).toHaveBeenCalledWith('/api/admin/zoho/sync-tasks', expect.objectContaining({ method: 'POST' }));
-        expect(screen.getByText('Successfully synchronized 5 queued task(s) to Zoho Projects.')).toBeDefined();
+        expect(screen.getByText('Successfully synchronized 1 queued task(s) to Zoho Projects.')).toBeDefined();
       });
+    });
+
+    it('filters tasks by clicking Queued and Synced tabs and triggers sprint container setup', async () => {
+      const mockFetch = vi.fn().mockImplementation(async (url: string, opts?: any) => {
+        if (url.includes('/api/admin/zoho/sync-tasks') && opts?.method === 'POST') {
+          return {
+            ok: true,
+            json: async () => ({
+              success: true,
+              scaffoldedProjectsCount: 1,
+              message: 'Verified and scaffolded sprint hierarchy (Placeholder & User subtasks) for 1 project(s) in Zoho Projects.',
+            }),
+          };
+        }
+        if (url.includes('/api/admin/zoho/sync-tasks')) {
+          return {
+            ok: true,
+            json: async () => ({
+              queuedCount: 1,
+              tasks: [
+                {
+                  id: 'task-1',
+                  user_id: 'user-1',
+                  user_email: 'srushti.amin@creolestudios.com',
+                  task_name: 'Queued Task 1',
+                  task_description: 'Scope for queued task 1.',
+                  planned_hours: 4.0,
+                  task_date: '2026-11-23',
+                  sync_status: 'queued',
+                },
+                {
+                  id: 'task-2',
+                  user_id: 'user-2',
+                  user_email: 'priya.patel@creolestudios.com',
+                  task_name: 'Synced Task 2',
+                  task_description: 'Scope for synced task 2.',
+                  planned_hours: 3.5,
+                  task_date: '2026-11-23',
+                  sync_status: 'synced',
+                  zoho_task_id: 'zoho-101',
+                  zoho_link: 'https://projects.zoho.in/task/101',
+                },
+              ],
+            }),
+          };
+        }
+        if (url.includes('/api/admin/zoho/users')) {
+          return {
+            ok: true,
+            json: async () => ({ users: mockUsers }),
+          };
+        }
+        return { ok: true, json: async () => ({}) };
+      });
+      global.fetch = mockFetch;
+
+      render(<ZohoEvaluationManager />);
+
+      await waitFor(() => {
+        expect(screen.getByText('Review & Sync Tasks')).toBeDefined();
+      });
+
+      fireEvent.click(screen.getByText('Review & Sync Tasks'));
+
+      await waitFor(() => {
+        expect(screen.getByText('Queued Task 1')).toBeDefined();
+        expect(screen.getByText('Synced Task 2')).toBeDefined();
+      });
+
+      // Click Queued tab -> only Queued Task 1 visible
+      fireEvent.click(screen.getByText('Queued (Waiting to Add)'));
+      expect(screen.getByText('Queued Task 1')).toBeDefined();
+      expect(screen.queryByText('Synced Task 2')).toBeNull();
+
+      // Click Synced tab -> only Synced Task 2 visible
+      fireEvent.click(screen.getByText('Synced (Added to Zoho)'));
+      expect(screen.queryByText('Queued Task 1')).toBeNull();
+      expect(screen.getByText('Synced Task 2')).toBeDefined();
+
+      // Click All Tasks tab -> both visible again
+      fireEvent.click(screen.getByText('All Tasks'));
+      expect(screen.getByText('Queued Task 1')).toBeDefined();
+      expect(screen.getByText('Synced Task 2')).toBeDefined();
     });
 
     it('moves date filter and generate report inside user detail view and removes outer select user dropdown', async () => {

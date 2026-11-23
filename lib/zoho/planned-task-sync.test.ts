@@ -18,12 +18,14 @@ vi.mock('../supabase/admin', () => ({
 
 import {
   getISOWeekNumber,
+  getCreoleSprintWeekNumber,
   resolveUserSubtaskBucket,
   formatDateForZoho,
   isPlaceholderTaskName,
   findLatestActiveWeeklyTask,
   resolveAllocatedHoursFromTitle,
   parseAllUserBucketsFromTitle,
+  scaffoldProjectWeeklySprintHierarchy,
   syncQueuedPlannedTasks,
 } from './planned-task-sync';
 import * as client from './client';
@@ -34,6 +36,13 @@ describe('Planned Task Sync Engine (Option B: Single Table & 4-Tier Hierarchy)',
       // 2026-11-16 is Monday of week 47
       const week = getISOWeekNumber('2026-11-16');
       expect(week).toBe(47);
+    });
+
+    it('calculates Creole Studios sprint week number (1 week offset behind ISO calendar)', () => {
+      // 2026-11-16 corresponds to Company Sprint Week 46
+      expect(getCreoleSprintWeekNumber('2026-11-16')).toBe(46);
+      // 2026-11-23 corresponds to Company Sprint Week 47
+      expect(getCreoleSprintWeekNumber('2026-11-23')).toBe(47);
     });
 
     it('formats date from YYYY-MM-DD to MM-DD-YYYY for Zoho API', () => {
@@ -191,6 +200,37 @@ describe('Planned Task Sync Engine (Option B: Single Table & 4-Tier Hierarchy)',
       const found = findLatestActiveWeeklyTask(projectTasks);
       expect(found).toBeDefined();
       expect(found.id).toBe('week47-task');
+    });
+
+    it('strictly rejects older week (W46) when minExpectedWeekNumber is 47, EVEN IF W46 is still in Backlog or Open', () => {
+      const projectTasks = [
+        {
+          id: 'w46-task',
+          name: 'W46 - Zoho task analyzing automation - 50 hours',
+          status: { name: 'Backlog' }, // Active / Open in Backlog!
+        },
+      ];
+      // Target sprint is 47, but project only has W46 in Backlog. Must return null!
+      const found = findLatestActiveWeeklyTask(projectTasks, undefined, 47);
+      expect(found).toBeNull();
+    });
+
+    it('accepts W47 when minExpectedWeekNumber is 47 and W47 is Open, ignoring older active W46 in Backlog', () => {
+      const projectTasks = [
+        {
+          id: 'w46-task',
+          name: 'W46 - Older Sprint',
+          status: { name: 'Backlog' },
+        },
+        {
+          id: 'w47-task',
+          name: 'W47 - Active Sprint',
+          status: { name: 'Open' },
+        },
+      ];
+      const found = findLatestActiveWeeklyTask(projectTasks, undefined, 47);
+      expect(found).toBeDefined();
+      expect(found.id).toBe('w47-task');
     });
 
     it('picks higher open week when both W46 and W47 are open simultaneously', () => {
@@ -371,6 +411,131 @@ describe('Planned Task Sync Engine (Option B: Single Table & 4-Tier Hierarchy)',
       const result = await syncQueuedPlannedTasks('2026-11-17', { dryRun: true });
       expect(result.totalQueued).toBe(0);
       expect(result.syncedCount).toBe(0);
+    });
+
+    it('proactively scaffolds sprint hierarchy (placeholder and user buckets) even when 0 user tasks exist', async () => {
+      // Mock Level 1 Task in Zoho Projects
+      vi.spyOn(client, 'getZohoAccessToken').mockResolvedValue('mock-token');
+      vi.spyOn(client, 'fetchZohoProjectTasks').mockResolvedValue([
+        {
+          id: 'main-task-w47',
+          id_string: 'main-task-w47',
+          name: 'W47 - Solar CRM System - 56 hours (Srushti 40, Priya 16)',
+          details: { owners: [{ id: 'admin-senil-100', name: 'Senil Shah' }] },
+        },
+      ]);
+      vi.spyOn(client, 'fetchZohoTaskSubtasks').mockResolvedValue([]);
+
+      const createdTasks: client.CreateZohoTaskPayload[] = [];
+      vi.spyOn(client, 'createZohoTask').mockImplementation(async (_token, _portal, _proj, payload) => {
+        createdTasks.push(payload);
+        return {
+          success: true,
+          taskId: `created-sub-${createdTasks.length}`,
+          link: `https://projects.zoho.in/task/${createdTasks.length}`,
+        };
+      });
+
+      // Execute sync with 0 queued user tasks
+      const result = await syncQueuedPlannedTasks('2026-11-23', { projectIds: ['proj-solar-1'] });
+
+      expect(result.totalQueued).toBe(0);
+      expect(result.syncedCount).toBe(0);
+      expect(result.scaffoldedProjectsCount).toBe(1);
+
+      // Verify that Placeholder and User Buckets were created directly under main-task-w47
+      expect(createdTasks.length).toBe(3);
+
+      const placeholderTask = createdTasks[0];
+      expect(placeholderTask.name).toBe('Week 47 - Placeholder Task');
+      expect(placeholderTask.parent_id).toBe('main-task-w47');
+      expect(placeholderTask.person_responsible).toBeUndefined();
+
+      const srushtiBucket = createdTasks[1];
+      expect(srushtiBucket.name).toBe('Srushti 40');
+      expect(srushtiBucket.parent_id).toBe('main-task-w47');
+      expect(srushtiBucket.person_responsible).toBeUndefined();
+
+      const priyaBucket = createdTasks[2];
+      expect(priyaBucket.name).toBe('Priya 16');
+      expect(priyaBucket.parent_id).toBe('main-task-w47');
+      expect(priyaBucket.person_responsible).toBeUndefined();
+    });
+
+    it('scaffoldProjectWeeklySprintHierarchy reuses existing placeholder and user subtasks without duplicating', async () => {
+      vi.spyOn(client, 'fetchZohoProjectTasks').mockResolvedValue([
+        {
+          id: 'main-task-w47',
+          id_string: 'main-task-w47',
+          name: 'W47 - Solar CRM - 56 hours (Srushti 40, Priya 16)',
+        },
+      ]);
+      // Already has placeholder and Srushti bucket
+      vi.spyOn(client, 'fetchZohoTaskSubtasks').mockResolvedValue([
+        { id: 'sub-place', id_string: 'sub-place', name: 'Week 47 - Placeholder Task' },
+        { id: 'sub-srushti', id_string: 'sub-srushti', name: 'Srushti 40' },
+      ]);
+
+      const createdTasks: client.CreateZohoTaskPayload[] = [];
+      vi.spyOn(client, 'createZohoTask').mockImplementation(async (_token, _portal, _proj, payload) => {
+        createdTasks.push(payload);
+        return {
+          success: true,
+          taskId: `created-sub-${createdTasks.length}`,
+        };
+      });
+
+      const hierarchy = await scaffoldProjectWeeklySprintHierarchy(
+        'mock-token',
+        'creolestudios',
+        'proj-1',
+        '2026-11-23'
+      );
+
+      expect(hierarchy.mainTaskId).toBe('main-task-w47');
+      expect(hierarchy.placeholderTaskId).toBe('sub-place');
+      // Only Priya 16 needed to be created
+      expect(createdTasks.length).toBe(1);
+      expect(createdTasks[0].name).toBe('Priya 16');
+      expect(createdTasks[0].parent_id).toBe('main-task-w47');
+    });
+
+    it('automatically discovers active projects from Zoho portal and scaffolds them during daily cron even when 0 user tasks exist', async () => {
+      vi.spyOn(client, 'getZohoAccessToken').mockResolvedValue('mock-token');
+      vi.spyOn(client, 'fetchZohoPortalProjects').mockResolvedValue([
+        { id: 'proj-auto-1', id_string: 'proj-auto-1', name: 'Auto Discovered Project' },
+      ]);
+      vi.spyOn(client, 'fetchZohoProjectTasks').mockResolvedValue([
+        {
+          id: 'main-task-w47',
+          id_string: 'main-task-w47',
+          name: 'W47 - Auto Project Sprint - 40 hours (Srushti 40)',
+        },
+      ]);
+      vi.spyOn(client, 'fetchZohoTaskSubtasks').mockResolvedValue([]);
+
+      const createdTasks: client.CreateZohoTaskPayload[] = [];
+      vi.spyOn(client, 'createZohoTask').mockImplementation(async (_token, _portal, _proj, payload) => {
+        createdTasks.push(payload);
+        return {
+          success: true,
+          taskId: `created-sub-${createdTasks.length}`,
+        };
+      });
+
+      // Standard cron execution: no projectIds specified and 0 user tasks submitted
+      const result = await syncQueuedPlannedTasks('2026-11-23', { dryRun: false });
+
+      expect(result.totalQueued).toBe(0);
+      expect(result.syncedCount).toBe(0);
+      expect(result.scaffoldedProjectsCount).toBe(1);
+
+      // Verify that Placeholder and Srushti subtask were created in Zoho for the discovered project
+      expect(createdTasks.length).toBe(2);
+      expect(createdTasks[0].name).toBe('Week 47 - Placeholder Task');
+      expect(createdTasks[0].parent_id).toBe('main-task-w47');
+      expect(createdTasks[1].name).toBe('Srushti 40');
+      expect(createdTasks[1].parent_id).toBe('main-task-w47');
     });
   });
 });

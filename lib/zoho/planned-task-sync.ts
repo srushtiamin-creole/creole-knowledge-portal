@@ -4,6 +4,7 @@ import {
   fetchZohoProjectTasks,
   fetchZohoTaskSubtasks,
   fetchZohoPortalUsers,
+  fetchZohoPortalProjects,
   createZohoTask,
   formatZohoDurationToClock,
   formatMinutesToHHMM,
@@ -15,6 +16,7 @@ export interface PlannedTaskSyncResult {
   syncedCount: number;
   failedCount: number;
   skippedCount: number;
+  scaffoldedProjectsCount?: number;
   adminEmailSent?: boolean;
   adminEmailRecipients?: number;
   details: Array<{
@@ -67,15 +69,28 @@ export function getISOWeekNumber(dateStr: string): number {
 }
 
 /**
+ * Computes the Creole Studios sprint week number for a given date.
+ * Creole Studios starts its sprint calendar 1 week offset from ISO 8601
+ * (e.g. ISO Week 48 on 2026-11-23 corresponds to Company Sprint Week 47).
+ */
+export function getCreoleSprintWeekNumber(dateStr: string): number {
+  const isoWeek = getISOWeekNumber(dateStr);
+  return isoWeek > 1 ? isoWeek - 1 : 1;
+}
+
+/**
  * Finds the active weekly parent task (Level 1) for a project:
- * - If targetWeekNumber is provided (e.g. for Monday / active sprint week):
+ * - If targetWeekNumber is provided:
  *   STRICTLY finds the parent task matching W{targetWeekNumber}.
- *   Never falls back to older weeks (e.g. never attaches W47 tasks to W46).
- * - If no targetWeekNumber is provided, picks the open task with the highest week number.
+ * - If minExpectedWeekNumber is provided (e.g. Sprint Week 47 for Nov 23):
+ *   Ensures the highest week in the project is at least minExpectedWeekNumber.
+ *   Rejects past weeks (e.g. W46 < 47) even if they were left open in Backlog.
+ * - Never falls back to older weeks.
  */
 export function findLatestActiveWeeklyTask(
   projectTasks: any[],
-  targetWeekNumber?: number
+  targetWeekNumber?: number,
+  minExpectedWeekNumber?: number
 ): any | null {
   if (!projectTasks || projectTasks.length === 0) return null;
 
@@ -152,6 +167,16 @@ export function findLatestActiveWeeklyTask(
   }, 0);
 
   if (maxWeekNum === 0) return null;
+
+  // STRICT SPRINT WEEK BOUNDARY:
+  // If minExpectedWeekNumber is provided (e.g. Week 47 for Nov 23),
+  // the highest week in Zoho MUST be at least minExpectedWeekNumber.
+  // If the highest week in Zoho is less than minExpectedWeekNumber (e.g. W46 < 47),
+  // it means the new sprint parent task has NOT been created yet.
+  // Even if W46 was left in Backlog/Open over the weekend, it is a PAST week and MUST be rejected!
+  if (minExpectedWeekNumber && maxWeekNum < minExpectedWeekNumber) {
+    return null;
+  }
 
   // Find tasks matching the highest week number
   const maxWeekTasks = candidateTasks.filter(
@@ -307,14 +332,120 @@ export function formatDateForZoho(dateStr: string): string {
 }
 
 /**
+ * Scaffolds the weekly sprint hierarchy under Level 1 Weekly Main Task in Zoho Projects:
+ * - Finds or creates Level 2 Placeholder Task ("Week {N} - Placeholder Task")
+ * - Parses user names and hours from parent title and finds or creates Level 2 User Subtask Buckets ("{Name} {Hours}")
+ * - Does NOT require any user tasks to be submitted!
+ */
+export async function scaffoldProjectWeeklySprintHierarchy(
+  token: string,
+  portalId: string,
+  projectId: string,
+  targetDate: string,
+  options?: { dryRun?: boolean }
+): Promise<ProjectHierarchyContext> {
+  const dryRun = options?.dryRun ?? false;
+  const projectTasks = await fetchZohoProjectTasks(token, portalId, projectId);
+  const minExpectedWeek = getCreoleSprintWeekNumber(targetDate);
+  const weeklyMain = findLatestActiveWeeklyTask(projectTasks, undefined, minExpectedWeek);
+
+  if (!weeklyMain) {
+    return { userBuckets: [] };
+  }
+
+  const mainTaskId = String(weeklyMain.id_string || weeklyMain.id);
+  const adminId = String(
+    weeklyMain.details?.owners?.[0]?.id ||
+    weeklyMain.created_person?.id ||
+    weeklyMain.owner_id ||
+    weeklyMain.created_by ||
+    weeklyMain.person_responsible ||
+    process.env.ZOHO_DEFAULT_ADMIN_USER_ID ||
+    ''
+  );
+
+  const parentWeekMatch = String(weeklyMain.name || '').match(/\bW(?:eek)?\s*-?\s*(\d+)\b/i);
+  const activeWeekNumber = parentWeekMatch ? parseInt(parentWeekMatch[1], 10) : getISOWeekNumber(targetDate);
+  const placeholderTaskName = `Week ${activeWeekNumber} - Placeholder Task`;
+
+  // Level 2: Fetch subtasks under Level 1 Weekly Main Task to find or create Placeholder Task
+  const l1Subtasks = await fetchZohoTaskSubtasks(token, portalId, projectId, mainTaskId);
+  let placeholder = l1Subtasks.find((st: any) => isPlaceholderTaskName(st.name));
+  let placeholderTaskId = placeholder ? String(placeholder.id_string || placeholder.id) : undefined;
+
+  if (!placeholderTaskId && !dryRun) {
+    // Create Level 2 Placeholder Task directly under Level 1 Main Task (same tier/priority as developer subtask buckets, strictly Unassigned)
+    const placeholderRes = await createZohoTask(token, portalId, projectId, {
+      name: placeholderTaskName,
+      parent_id: mainTaskId,
+      unassigned: true,
+    });
+    if (placeholderRes.success && placeholderRes.taskId) {
+      placeholderTaskId = placeholderRes.taskId;
+      l1Subtasks.push({
+        id: placeholderRes.taskId,
+        id_string: placeholderRes.taskId,
+        name: placeholderTaskName,
+      });
+    }
+  }
+
+  // Pre-create subtasks for ALL users mentioned in parent title directly under mainTaskId (along with Placeholder)
+  const parsedUsers = parseAllUserBucketsFromTitle(String(weeklyMain.name || ''));
+  for (const u of parsedUsers) {
+    const exists = l1Subtasks.some((st: any) => {
+      const clean = st.name.trim().toLowerCase();
+      return (
+        clean.startsWith(u.name.toLowerCase() + ' ') ||
+        clean.startsWith(u.name.toLowerCase() + ':') ||
+        clean === u.name.toLowerCase()
+      );
+    });
+
+    if (!exists && !dryRun) {
+      const userBucketRes = await createZohoTask(token, portalId, projectId, {
+        name: `${u.name} ${u.hours}`,
+        parent_id: mainTaskId, // Direct subtask of Level 1 parent, sibling to placeholder!
+        unassigned: true,
+      });
+      if (userBucketRes.success && userBucketRes.taskId) {
+        l1Subtasks.push({
+          id: userBucketRes.taskId,
+          id_string: userBucketRes.taskId,
+          name: `${u.name} ${u.hours}`,
+        });
+      }
+    }
+  }
+
+  // User buckets are the developer subtasks directly under mainTaskId (excluding placeholder)
+  const userBuckets = l1Subtasks.filter((st: any) => !isPlaceholderTaskName(st.name));
+
+  return {
+    mainTaskId,
+    mainTaskName: String(weeklyMain.name || ''),
+    adminId,
+    placeholderTaskId,
+    userBuckets,
+  };
+}
+
+export interface PlannedTaskSyncOptions {
+  dryRun?: boolean;
+  projectIds?: string[];
+  scaffoldOnly?: boolean;
+}
+
+/**
  * Ingests queued planned tasks for a target date into Zoho Projects under Option B:
- * - Queries queued tasks from public.zoho_tasks
- * - Creates them in Zoho Projects under the active week's Level 2 subtask bucket
+ * - Automatically scaffolds sprint hierarchy (Placeholder & User subtasks) for all target projects
+ *   even if 0 tasks have been queued yet!
+ * - Ingests queued tasks into their respective user buckets
  * - Updates the SAME ROW in public.zoho_tasks with zoho_task_id, link, and sync_status = 'synced'
  */
 export async function syncQueuedPlannedTasks(
   targetDate: string = '2026-11-17',
-  options?: { dryRun?: boolean }
+  options?: PlannedTaskSyncOptions
 ): Promise<PlannedTaskSyncResult> {
   const dryRun = options?.dryRun ?? false;
   const result: PlannedTaskSyncResult = {
@@ -322,6 +453,7 @@ export async function syncQueuedPlannedTasks(
     syncedCount: 0,
     failedCount: 0,
     skippedCount: 0,
+    scaffoldedProjectsCount: 0,
     details: [],
   };
 
@@ -358,13 +490,7 @@ export async function syncQueuedPlannedTasks(
     queuedTasks = primaryData;
   }
 
-  if (!queuedTasks || queuedTasks.length === 0) {
-    console.log(`[planned-task-sync] No queued planned tasks found for date ${targetDate}`);
-    return result;
-  }
-
-  result.totalQueued = queuedTasks.length;
-  console.log(`[planned-task-sync] Found ${queuedTasks.length} queued task(s) to sync for ${targetDate}`);
+  result.totalQueued = queuedTasks?.length || 0;
 
   // 2. Acquire Zoho API access token
   const portalId = process.env.ZOHO_PORTAL_ID || 'creolestudios';
@@ -375,14 +501,91 @@ export async function syncQueuedPlannedTasks(
     return result;
   }
 
-  // 3. Cache weekly container hierarchy per project to avoid repetitive API hits
-  const weekNumber = getISOWeekNumber(targetDate);
-  const weekPrefix = `W${weekNumber}`; // e.g. "W47"
+  // 3. Collect target projects for sprint hierarchy scaffolding
   const projectHierarchyCache: Record<string, ProjectHierarchyContext> = {};
+  const targetProjectIds = new Set<string>(options?.projectIds || []);
+
+  if (queuedTasks && queuedTasks.length > 0) {
+    for (const t of queuedTasks) {
+      if (t.zoho_project_id) {
+        targetProjectIds.add(t.zoho_project_id);
+      }
+    }
+  }
+
+  // If no project IDs provided and not dryRun, discover active projects from Zoho Projects portal and recent DB records
+  if (targetProjectIds.size === 0 && token && !dryRun) {
+    try {
+      const portalProjects = await fetchZohoPortalProjects(token, portalId, 'active');
+      for (const p of portalProjects) {
+        const pId = String((p as any).id_string || (p as any).id || '');
+        if (pId) {
+          targetProjectIds.add(pId);
+        }
+      }
+    } catch (err) {
+      console.warn('[planned-task-sync] Failed to fetch portal projects for scaffolding:', err);
+    }
+
+    try {
+      const { data: recentTasks } = await supabaseAdmin
+        .from('zoho_tasks')
+        .select('zoho_project_id')
+        .not('zoho_project_id', 'is', null)
+        .limit(20);
+      if (recentTasks) {
+        for (const rt of recentTasks) {
+          if (rt.zoho_project_id) {
+            targetProjectIds.add(rt.zoho_project_id);
+          }
+        }
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
+  // 3.1 Proactively scaffold sprint hierarchy for all target projects (Placeholder & User subtasks)
+  // Even if 0 tasks were queued by users!
+  if (token && targetProjectIds.size > 0) {
+    for (const pId of Array.from(targetProjectIds)) {
+      try {
+        const hierarchy = await scaffoldProjectWeeklySprintHierarchy(
+          token,
+          portalId,
+          pId,
+          targetDate,
+          { dryRun }
+        );
+        projectHierarchyCache[pId] = hierarchy;
+        if (hierarchy.mainTaskId) {
+          result.scaffoldedProjectsCount = (result.scaffoldedProjectsCount || 0) + 1;
+        }
+      } catch (err) {
+        console.error(`[planned-task-sync] Error scaffolding hierarchy for project ${pId}:`, err);
+      }
+    }
+  }
+
+  if (options?.scaffoldOnly) {
+    console.log(
+      `[planned-task-sync] Scaffold-only requested. Verified/scaffolded hierarchy for ${result.scaffoldedProjectsCount || 0} project(s).`
+    );
+    return result;
+  }
+
+  if (!queuedTasks || queuedTasks.length === 0) {
+    console.log(
+      `[planned-task-sync] No queued planned tasks found for date ${targetDate}. Verified/scaffolded hierarchy for ${result.scaffoldedProjectsCount || 0} project(s).`
+    );
+    return result;
+  }
+
+  console.log(`[planned-task-sync] Found ${queuedTasks.length} queued task(s) to sync for ${targetDate}`);
 
   for (const task of queuedTasks) {
     try {
-      // 3.1 Fetch user Zoho mapping
+      // 3.2 Fetch user Zoho mapping
       const { data: mapping } = await supabaseAdmin
         .from('zoho_user_mappings')
         .select('zoho_user_id, zoho_user_email')
@@ -415,97 +618,14 @@ export async function syncQueuedPlannedTasks(
       const userFirstName = userEmail ? (userEmail.split('@')[0].split('.')[0] || 'developer') : 'developer';
       const projectId = task.zoho_project_id || 'default_proj';
 
-      // 3.2 Fetch or build 4-Tier Hierarchy:
-      // Level 1: Weekly Main Task (W{Week}...)
-      // Level 2: Admin Placeholder Task (Status: Backlog, Assigned to Admin, never modified by user/cron)
-      // Level 3: User Subtask Bucket (Remaining Unassigned)
       if (!projectHierarchyCache[projectId] && token) {
-        const projectTasks = await fetchZohoProjectTasks(token, portalId, projectId);
-        const weeklyMain = findLatestActiveWeeklyTask(projectTasks);
-
-        if (weeklyMain) {
-          const mainTaskId = String(weeklyMain.id_string || weeklyMain.id);
-          const adminId = String(
-            weeklyMain.details?.owners?.[0]?.id ||
-            weeklyMain.created_person?.id ||
-            weeklyMain.owner_id ||
-            weeklyMain.created_by ||
-            weeklyMain.person_responsible ||
-            process.env.ZOHO_DEFAULT_ADMIN_USER_ID ||
-            ''
-          );
-
-          // Extract the active sprint week number directly from the parent task's title (e.g. "W46", "W47", or "Week 47")
-          const parentWeekMatch = String(weeklyMain.name || '').match(/\bW(?:eek)?\s*-?\s*(\d+)\b/i);
-          const activeWeekNumber = parentWeekMatch ? parseInt(parentWeekMatch[1], 10) : weekNumber;
-          const activeWeekPrefix = `W${activeWeekNumber}`;
-          const placeholderTaskName = `Week ${activeWeekNumber} - Placeholder Task`;
-
-          // Level 2: Fetch subtasks under Level 1 Weekly Main Task to find or create Placeholder Task
-          const l1Subtasks = await fetchZohoTaskSubtasks(token, portalId, projectId, mainTaskId);
-          let placeholder = l1Subtasks.find((st: any) => isPlaceholderTaskName(st.name));
-          let placeholderTaskId = placeholder ? String(placeholder.id_string || placeholder.id) : undefined;
-
-          if (!placeholderTaskId && !dryRun) {
-            // Create Level 2 Placeholder Task directly under Level 1 Main Task (same tier/priority as developer subtask buckets, strictly Unassigned)
-            const placeholderRes = await createZohoTask(token, portalId, projectId, {
-              name: placeholderTaskName,
-              parent_id: mainTaskId,
-              unassigned: true,
-            });
-            if (placeholderRes.success && placeholderRes.taskId) {
-              placeholderTaskId = placeholderRes.taskId;
-              l1Subtasks.push({
-                id: placeholderRes.taskId,
-                id_string: placeholderRes.taskId,
-                name: placeholderTaskName,
-              });
-            }
-          }
-
-          // Pre-create subtasks for ALL users mentioned in parent title directly under mainTaskId (along with Placeholder)
-          const parsedUsers = parseAllUserBucketsFromTitle(String(weeklyMain.name || ''));
-          for (const u of parsedUsers) {
-            const exists = l1Subtasks.some((st: any) => {
-              const clean = st.name.trim().toLowerCase();
-              return (
-                clean.startsWith(u.name.toLowerCase() + ' ') ||
-                clean.startsWith(u.name.toLowerCase() + ':') ||
-                clean === u.name.toLowerCase()
-              );
-            });
-
-            if (!exists && !dryRun) {
-              const userBucketRes = await createZohoTask(token, portalId, projectId, {
-                name: `${u.name} ${u.hours}`,
-                parent_id: mainTaskId, // Direct subtask of Level 1 parent, sibling to placeholder!
-                unassigned: true,
-              });
-              if (userBucketRes.success && userBucketRes.taskId) {
-                l1Subtasks.push({
-                  id: userBucketRes.taskId,
-                  id_string: userBucketRes.taskId,
-                  name: `${u.name} ${u.hours}`,
-                });
-              }
-            }
-          }
-
-          // User buckets are the developer subtasks directly under mainTaskId (excluding placeholder)
-          const userBuckets = l1Subtasks.filter((st: any) => !isPlaceholderTaskName(st.name));
-
-          projectHierarchyCache[projectId] = {
-            mainTaskId,
-            mainTaskName: String(weeklyMain.name || ''),
-            adminId,
-            placeholderTaskId,
-            userBuckets,
-          };
-        } else {
-          projectHierarchyCache[projectId] = {
-            userBuckets: [],
-          };
-        }
+        projectHierarchyCache[projectId] = await scaffoldProjectWeeklySprintHierarchy(
+          token,
+          portalId,
+          projectId,
+          targetDate,
+          { dryRun }
+        );
       }
 
       const hierarchy = projectHierarchyCache[projectId] || { userBuckets: [] };
