@@ -22,10 +22,16 @@ import { getZohoEvaluationRules } from '@/lib/zoho/rules-store';
 
 export async function GET(request: Request) {
   try {
-    const supabase = await createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    let user: any = null;
+    try {
+      const supabase = await createClient();
+      const {
+        data: { user: authUser },
+      } = await supabase.auth.getUser();
+      user = authUser;
+    } catch {
+      // In standalone tests or background jobs where cookies() is not available
+    }
 
     const { searchParams } = new URL(request.url);
     const filterType = (searchParams.get('type') || 'week') as 'week' | 'month' | 'range';
@@ -45,8 +51,8 @@ export async function GET(request: Request) {
 
     let myData: ZohoUserSummary | undefined;
 
-    const userEmail = user?.email?.toLowerCase().trim();
-    let targetUserId = user?.id;
+    const userEmail = user?.email?.toLowerCase().trim() || searchParams.get('email')?.toLowerCase().trim() || undefined;
+    let targetUserId = user?.id || searchParams.get('userId') || undefined;
 
     // 1. If explicit sync is requested, attempt live Zoho sync
     if (forceSync) {
@@ -135,6 +141,21 @@ export async function GET(request: Request) {
 
         const { data: dbTasks, error: taskErr } = await query;
 
+        // Fetch daily evaluations from zoho_daily_evaluations (single source of truth)
+        let userDailyEvals: any[] = [];
+        try {
+          let dQuery = supabaseAdmin.from('zoho_daily_evaluations').select('*');
+          if (targetUserId) {
+            dQuery = dQuery.eq('user_id', targetUserId);
+          }
+          const { data: dData, error: dErr } = await dQuery;
+          if (!dErr && dData) {
+            userDailyEvals = dData;
+          }
+        } catch (dErr) {
+          console.warn('[User Zoho Evaluations API] Could not fetch zoho_daily_evaluations:', dErr);
+        }
+
         if (!taskErr && dbTasks && dbTasks.length > 0) {
           const activeRules = await getZohoEvaluationRules();
           const meta = (user?.user_metadata as Record<string, unknown> | undefined) || {};
@@ -187,24 +208,39 @@ export async function GET(request: Request) {
             const timeAssessmentLabel = dynamicTimeAdh.assessmentLabel;
             const variance = dynamicTimeAdh.timeVarianceMinutes;
             const raw = t.zoho_task_evaluations?.[0];
-            const complexityScore = raw?.complexity_score ? (raw.complexity_score > 10 ? raw.complexity_score / 10 : raw.complexity_score) : 8.0;
-            const repetitionScore = raw?.repetition_score ? (raw.repetition_score > 10 ? raw.repetition_score / 10 : raw.repetition_score) : 10.0;
+            const storedOverallScore = raw?.overall_score != null
+              ? (raw.overall_score > 10 ? raw.overall_score / 10 : raw.overall_score)
+              : null;
+            const complexityScore = raw?.complexity_score != null
+              ? (raw.complexity_score > 10 ? raw.complexity_score / 10 : raw.complexity_score)
+              : 8.0;
+            const repetitionScore = raw?.repetition_score != null
+              ? (raw.repetition_score > 10 ? raw.repetition_score / 10 : raw.repetition_score)
+              : 10.0;
             
-            const effectiveTimeScore = timeScore;
-            const effectiveWorkScore = workMatchScore;
-            const effectiveVariance = variance;
-            const effectiveTimeLabel = timeAssessmentLabel;
+            const effectiveTimeScore = raw?.time_score != null
+              ? (raw.time_score > 10 ? raw.time_score / 10 : raw.time_score)
+              : timeScore;
+            const effectiveWorkScore = raw?.comment_quality_score != null
+              ? (raw.comment_quality_score > 10 ? raw.comment_quality_score / 10 : raw.comment_quality_score)
+              : workMatchScore;
+            const effectiveVariance = raw?.time_variance_minutes != null
+              ? raw.time_variance_minutes
+              : variance;
+            const effectiveTimeLabel = raw?.time_assessment_label || timeAssessmentLabel;
 
-            // Compute authoritative composite score using current heuristics and rules
-            const overallScore = computeCompositeTaskScore({
-              timeScore: effectiveTimeScore,
-              commentQualityScore: effectiveWorkScore,
-              complexityScore,
-              repetitionScore,
-              isQAReview: Boolean(t.is_qa_review || (t.zoho_status || '').toLowerCase().includes('qa')),
-              isBriefDescription: workMatchResult.isBriefDescription,
-              rules: activeRules,
-            });
+            // Prioritize authoritative stored score from database if already evaluated
+            const overallScore = storedOverallScore !== null
+              ? storedOverallScore
+              : computeCompositeTaskScore({
+                  timeScore: effectiveTimeScore,
+                  commentQualityScore: effectiveWorkScore,
+                  complexityScore,
+                  repetitionScore,
+                  isQAReview: Boolean(t.is_qa_review || (t.zoho_status || '').toLowerCase().includes('qa')),
+                  isBriefDescription: workMatchResult.isBriefDescription,
+                  rules: activeRules,
+                });
 
             const dyn = generateDynamicPerformanceSummary({
               taskDescription: t.task_description || '',
@@ -251,17 +287,19 @@ export async function GET(request: Request) {
               isRepetitive: raw?.is_repetitive || false,
               repetitionSimilarityPct: raw?.repetition_similarity_pct || 0,
               matchedTaskId: raw?.matched_repetitive_task_id || null,
-              workMatchFeedback: workMatchResult.explanation,
-              summaryFeedback: dyn.performanceSummary,
-              whereLacked: dyn.whereLacked,
-              whereToImprove: dyn.whereToImprove,
-              improvementItems: dyn.improvementItems,
+              workMatchFeedback: raw?.work_match_feedback || workMatchResult.explanation,
+              summaryFeedback: raw?.summary_feedback || dyn.performanceSummary,
+              whereLacked: raw?.where_lacked || dyn.whereLacked,
+              whereToImprove: raw?.where_to_improve || dyn.whereToImprove,
+              improvementItems: raw?.improvements?.length ? raw.improvements : dyn.improvementItems,
               deductions,
-              strengths: [
-                effectiveWorkScore >= 8.5 ? 'Progress comments justify the task implementation scope.' : 'Task actively tracked in Zoho Projects.',
-                effectiveTimeScore === 10 ? 'Maintained disciplined delivery within permitted time tolerance buffer.' : 'Work logged and reviewed.',
-              ],
-              improvements: dyn.improvementItems,
+              strengths: raw?.strengths?.length
+                ? raw.strengths
+                : [
+                    effectiveWorkScore >= 8.5 ? 'Progress comments justify the task implementation scope.' : 'Task actively tracked in Zoho Projects.',
+                    effectiveTimeScore === 10 ? 'Maintained disciplined delivery within permitted time tolerance buffer.' : 'Work logged and reviewed.',
+                  ],
+              improvements: raw?.improvements?.length ? raw.improvements : dyn.improvementItems,
               aiModelUsed: raw?.ai_model_used || 'engineering-rule-engine',
             };
 
@@ -324,12 +362,16 @@ export async function GET(request: Request) {
           }
 
           const allDailyEvaluationsUpToDate = Array.from(upToDateDaysMap.entries()).map(([date, tList]) => {
+            const storedDaily = userDailyEvals.find((d) => d.evaluation_date === date);
             const dayScoreSum = tList.reduce((sum, it) => sum + (it.evaluation?.overallScore || 0), 0);
-            const dayScore = tList.length > 0 ? Math.round((dayScoreSum / tList.length) * 10) / 10 : 8.5;
+            const fallbackDayScore = tList.length > 0 ? Math.round((dayScoreSum / tList.length) * 10) / 10 : 8.5;
+            const dayScore = storedDaily && storedDaily.daily_score != null
+              ? (storedDaily.daily_score > 10 ? storedDaily.daily_score / 10 : storedDaily.daily_score)
+              : fallbackDayScore;
             return {
               date,
               dayScore,
-              summary: `Completed ${tList.length} task(s) on ${date}.`,
+              summary: storedDaily?.daily_summary || `Completed ${tList.length} task(s) on ${date}.`,
               tasks: tList,
             };
           });
@@ -368,12 +410,16 @@ export async function GET(request: Request) {
           }
 
           const dailyEvaluations = Array.from(activeDaysMap.entries()).map(([date, tList]) => {
+            const storedDaily = userDailyEvals.find((d) => d.evaluation_date === date);
             const dayScoreSum = tList.reduce((sum, it) => sum + (it.evaluation?.overallScore || 0), 0);
-            const dayScore = tList.length > 0 ? Math.round((dayScoreSum / tList.length) * 10) / 10 : 8.5;
+            const fallbackDayScore = tList.length > 0 ? Math.round((dayScoreSum / tList.length) * 10) / 10 : 8.5;
+            const dayScore = storedDaily && storedDaily.daily_score != null
+              ? (storedDaily.daily_score > 10 ? storedDaily.daily_score / 10 : storedDaily.daily_score)
+              : fallbackDayScore;
             return {
               date,
               dayScore, // strictly 0.0 - 10.0 scale!
-              summary: `Completed ${tList.length} task(s) on ${date}.`,
+              summary: storedDaily?.daily_summary || `Completed ${tList.length} task(s) on ${date}.`,
               tasks: tList,
             };
           });

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseDurationToMinutes, parseZohoCommentDate, extractPlannedMinutesFromTask } from './client';
+import { parseDurationToMinutes, parseZohoTimesheetHours, parseZohoCommentDate, extractPlannedMinutesFromTask } from './client';
 import {
   calculateTimeAdherence,
   evaluateWorkAndCommentMatch,
@@ -481,10 +481,43 @@ Note: 1Hr of meeting is logged in this task itself.`
       expect(parseDurationToMinutes(3.18)).toBe(198);
     });
 
+    it('correctly parses zero-hour decimal strings like 0.59 and 0.57 to exact minutes', () => {
+      expect(parseDurationToMinutes('0.59')).toBe(59);
+      expect(parseDurationToMinutes('0.57')).toBe(57);
+      expect(parseDurationToMinutes('0.18')).toBe(18);
+    });
+
     it('handles clean integers like 4 to 240 minutes and 0 to 0', () => {
       expect(parseDurationToMinutes(4)).toBe(240);
       expect(parseDurationToMinutes(0)).toBe(0);
       expect(parseDurationToMinutes(null)).toBe(0);
+    });
+  });
+
+  describe('parseZohoTimesheetHours (Zoho H.MM format)', () => {
+    it('accurately parses zero-hour entries like 0.59 (59m), 0.57 (57m), 0.17 (17m)', () => {
+      expect(parseZohoTimesheetHours('0.59')).toBe(59);
+      expect(parseZohoTimesheetHours('0.57')).toBe(57);
+      expect(parseZohoTimesheetHours('0.17')).toBe(17);
+      expect(parseZohoTimesheetHours('0.01')).toBe(1);
+      expect(parseZohoTimesheetHours('0.00')).toBe(0);
+      expect(parseZohoTimesheetHours('0.0')).toBe(0);
+    });
+
+    it('accurately parses full-hour entries like 7.50 (7h 50m = 470m) and 7.25 (7h 25m = 445m)', () => {
+      expect(parseZohoTimesheetHours('7.50')).toBe(470);
+      expect(parseZohoTimesheetHours('7.25')).toBe(445);
+      expect(parseZohoTimesheetHours('4.01')).toBe(241);
+      expect(parseZohoTimesheetHours('3.58')).toBe(238);
+    });
+
+    it('handles colon strings, integers, and nulls seamlessly', () => {
+      expect(parseZohoTimesheetHours('0:59')).toBe(59);
+      expect(parseZohoTimesheetHours('07:50')).toBe(470);
+      expect(parseZohoTimesheetHours(4)).toBe(240);
+      expect(parseZohoTimesheetHours(0)).toBe(0);
+      expect(parseZohoTimesheetHours(null)).toBe(0);
+      expect(parseZohoTimesheetHours(undefined)).toBe(0);
     });
   });
 
