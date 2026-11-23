@@ -25,6 +25,7 @@ import {
   findLatestActiveWeeklyTask,
   resolveAllocatedHoursFromTitle,
   parseAllUserBucketsFromTitle,
+  isUserMentionedInTitle,
   scaffoldProjectWeeklySprintHierarchy,
   syncQueuedPlannedTasks,
 } from './planned-task-sync';
@@ -87,6 +88,64 @@ describe('Planned Task Sync Engine (Option B: Single Table & 4-Tier Hierarchy)',
       expect(bucket?.id).toBe('sub-3');
       expect(bucket?.name).toBe('others 20');
       expect(bucket?.isFallback).toBe(true);
+    });
+
+    it('prioritizes shadow bucket over others when developer is not explicitly named', () => {
+      const subtasks = [
+        { id: 'sub-1', id_string: 'sub-1', name: 'Week 47 - Placeholder Task' },
+        { id: 'sub-2', id_string: 'sub-2', name: 'Harman 40' },
+        { id: 'sub-3', id_string: 'sub-3', name: 'Shadow 40' },
+        { id: 'sub-4', id_string: 'sub-4', name: 'Others 20' },
+      ];
+
+      // Yash is not named, but subtasks has Shadow 40 container
+      const bucket = resolveUserSubtaskBucket(subtasks, 'yash');
+      expect(bucket).toBeDefined();
+      expect(bucket?.id).toBe('sub-3');
+      expect(bucket?.name).toBe('Shadow 40');
+      expect(bucket?.bucketType).toBe('shadow');
+      expect(bucket?.isFallback).toBe(true);
+
+      // Harman is named, routes directly to Harman 40
+      const harmanBucket = resolveUserSubtaskBucket(subtasks, 'harman');
+      expect(harmanBucket).toBeDefined();
+      expect(harmanBucket?.id).toBe('sub-2');
+      expect(harmanBucket?.name).toBe('Harman 40');
+      expect(harmanBucket?.bucketType).toBe('user');
+      expect(harmanBucket?.isFallback).toBe(false);
+    });
+
+    it('matches developer name followed by slash in composite bucket name', () => {
+      const subtasks = [
+        { id: 'sub-1', id_string: 'sub-1', name: 'Harman/shadow resource 40' },
+      ];
+
+      const bucket = resolveUserSubtaskBucket(subtasks, 'harman');
+      expect(bucket).toBeDefined();
+      expect(bucket?.id).toBe('sub-1');
+      expect(bucket?.name).toBe('Harman/shadow resource 40');
+      expect(bucket?.isFallback).toBe(false);
+      expect(bucket?.bucketType).toBe('user');
+    });
+
+    it('parses composite bucket names like shadow resource from parent title into distinct containers', () => {
+      const title = 'W47 - Working on the tickets - 40 hours (Harman/shadow resource 40)';
+      const buckets = parseAllUserBucketsFromTitle(title);
+      expect(buckets).toEqual([
+        { name: 'Harman', hours: 40 },
+        { name: 'Shadow', hours: 40 },
+      ]);
+    });
+
+    it('verifies developer name presence in parent task title accurately', () => {
+      const title = 'W47 - Working on the tickets - 40 hours (Harman/shadow resource 40)';
+      expect(isUserMentionedInTitle(title, 'harman')).toBe(true);
+      expect(isUserMentionedInTitle(title, 'yash')).toBe(false);
+
+      const title2 = 'W46 - Zoho automation - 50 hours (srushti 40, priya 16)';
+      expect(isUserMentionedInTitle(title2, 'srushti')).toBe(true);
+      expect(isUserMentionedInTitle(title2, 'priya')).toBe(true);
+      expect(isUserMentionedInTitle(title2, 'aman')).toBe(false);
     });
 
     it('picks latest 2026 weekly task over past years (2024/2025) and excludes closed tasks', () => {

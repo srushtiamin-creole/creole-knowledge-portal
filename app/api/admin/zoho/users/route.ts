@@ -41,6 +41,12 @@ export async function GET(request: Request) {
     let userSummaries: ZohoUserSummary[] = [];
     let isLive = true;
     let lastSyncedAt = new Date().toISOString();
+    const todayStr = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
 
     const forceSync = searchParams.get('refresh') === 'true' || searchParams.get('sync') === 'true';
 
@@ -231,24 +237,40 @@ export async function GET(request: Request) {
             const timeAssessmentLabel = dynamicTimeAdh.assessmentLabel;
             const variance = dynamicTimeAdh.timeVarianceMinutes;
             const raw = t.zoho_task_evaluations?.[0];
+            const isHistoricalLocked = Boolean(
+              raw &&
+              typeof raw.overall_score === 'number' &&
+              t.task_date &&
+              t.task_date < todayStr
+            );
+
             const complexityScore = raw?.complexity_score ? (raw.complexity_score > 10 ? raw.complexity_score / 10 : raw.complexity_score) : 8.0;
             const repetitionScore = raw?.repetition_score ? (raw.repetition_score > 10 ? raw.repetition_score / 10 : raw.repetition_score) : 10.0;
             
-            const effectiveTimeScore = timeScore;
-            const effectiveWorkScore = workMatchScore;
+            // For locked historical evaluations, preserve the original time and work scores
+            const effectiveTimeScore = isHistoricalLocked && raw?.time_score != null
+              ? (raw.time_score > 10 ? raw.time_score / 10 : raw.time_score)
+              : timeScore;
+
+            const effectiveWorkScore = isHistoricalLocked && raw?.comment_quality_score != null
+              ? (raw.comment_quality_score > 10 ? raw.comment_quality_score / 10 : raw.comment_quality_score)
+              : workMatchScore;
+
             const effectiveVariance = variance;
             const effectiveTimeLabel = timeAssessmentLabel;
 
-            // Compute authoritative composite score using current heuristics and rules
-            const overallScore = computeCompositeTaskScore({
-              timeScore: effectiveTimeScore,
-              commentQualityScore: effectiveWorkScore,
-              complexityScore,
-              repetitionScore,
-              isQAReview: Boolean(t.is_qa_review || (t.zoho_status || '').toLowerCase().includes('qa') || (t.zoho_status || '').toLowerCase().includes('review')),
-              isBriefDescription: workMatchResult.isBriefDescription,
-              rules: activeRules,
-            });
+            // Compute authoritative composite score: use frozen score for locked historical dates, compute live for today
+            const overallScore = isHistoricalLocked && raw?.overall_score != null
+              ? (raw.overall_score > 10 ? raw.overall_score / 10 : raw.overall_score)
+              : computeCompositeTaskScore({
+                  timeScore: effectiveTimeScore,
+                  commentQualityScore: effectiveWorkScore,
+                  complexityScore,
+                  repetitionScore,
+                  isQAReview: Boolean(t.is_qa_review || (t.zoho_status || '').toLowerCase().includes('qa') || (t.zoho_status || '').toLowerCase().includes('review')),
+                  isBriefDescription: workMatchResult.isBriefDescription,
+                  rules: activeRules,
+                });
 
             const dyn = generateDynamicPerformanceSummary({
               taskDescription: t.task_description || '',
@@ -266,6 +288,10 @@ export async function GET(request: Request) {
               timeScore: effectiveTimeScore,
               rules: activeRules,
             });
+
+            const performanceSummary = isHistoricalLocked && raw?.summary_feedback
+              ? raw.summary_feedback
+              : dyn.performanceSummary;
 
             const isStalePraise = raw?.summary_feedback && (
               effectiveWorkScore < 7.0 ||
@@ -305,7 +331,7 @@ export async function GET(request: Request) {
               repetitionSimilarityPct: raw?.repetition_similarity_pct || 0,
               matchedTaskId: raw?.matched_repetitive_task_id || null,
               workMatchFeedback: workMatchResult.explanation,
-              summaryFeedback: dyn.performanceSummary,
+              summaryFeedback: performanceSummary,
               whereLacked: dyn.whereLacked,
               whereToImprove: dyn.whereToImprove,
               improvementItems: dyn.improvementItems,
@@ -316,6 +342,7 @@ export async function GET(request: Request) {
               ],
               improvements: dyn.improvementItems,
               aiModelUsed: raw?.ai_model_used || 'engineering-rule-engine',
+              isHistoricalLocked,
             };
 
             return {

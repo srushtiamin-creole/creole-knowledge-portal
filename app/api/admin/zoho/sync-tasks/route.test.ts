@@ -74,6 +74,30 @@ describe('Admin Zoho Sync-Tasks API (/api/admin/zoho/sync-tasks)', () => {
     expect(body.queuedCount).toBe(5);
   });
 
+  it('filters queued task count by date when date query param is provided', async () => {
+    mockGetUser.mockResolvedValueOnce({ data: { user: { id: 'admin-1' } } });
+    mockFrom.mockReturnValueOnce({
+      select: () => ({
+        eq: () => ({
+          single: async () => ({ data: { role: 'admin' } }),
+        }),
+      }),
+    });
+    mockFrom.mockReturnValueOnce({
+      select: () => ({
+        eq: () => ({
+          eq: async () => ({ count: 3, error: null }),
+        }),
+      }),
+    });
+
+    const req = new Request('http://localhost/api/admin/zoho/sync-tasks?date=2026-11-24');
+    const res = await GET(req);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.queuedCount).toBe(3);
+  });
+
   it('falls back to zoho_status = Planned excluding synced tasks when sync_status column is missing', async () => {
     mockGetUser.mockResolvedValueOnce({ data: { user: { id: 'admin-1' } } });
     mockFrom.mockReturnValueOnce({

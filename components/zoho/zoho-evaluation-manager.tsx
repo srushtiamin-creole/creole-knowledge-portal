@@ -145,7 +145,37 @@ export default function ZohoEvaluationManager() {
 
   const fetchQueuedTasksCount = useCallback(async () => {
     try {
-      const res = await fetch('/api/admin/zoho/sync-tasks');
+      // Determine target date: single-day view date or target working day in IST
+      let targetDate = '';
+      if (dateSelection.type === 'day' && dateSelection.startDate) {
+        targetDate = dateSelection.startDate;
+      } else {
+        const now = new Date();
+        const utc = now.getTime() + now.getTimezoneOffset() * 60000;
+        const istOffset = 5.5 * 3600000;
+        const istNow = new Date(utc + istOffset);
+        const dayOfWeek = istNow.getDay();
+        const hours = istNow.getHours();
+        const minutes = istNow.getMinutes();
+        const isBeforeCutoff = hours < 8 || (hours === 8 && minutes < 30);
+        let daysToAdd = 1;
+        if (dayOfWeek >= 1 && dayOfWeek <= 5 && isBeforeCutoff) {
+          daysToAdd = 0;
+        } else if (dayOfWeek === 5) {
+          daysToAdd = 3;
+        } else if (dayOfWeek === 6) {
+          daysToAdd = 2;
+        } else if (dayOfWeek === 0) {
+          daysToAdd = 1;
+        }
+        const targetObj = new Date(istNow.getTime() + daysToAdd * 86400000);
+        const yyyy = targetObj.getFullYear();
+        const mm = String(targetObj.getMonth() + 1).padStart(2, '0');
+        const dd = String(targetObj.getDate()).padStart(2, '0');
+        targetDate = `${yyyy}-${mm}-${dd}`;
+      }
+
+      const res = await fetch(`/api/admin/zoho/sync-tasks?date=${encodeURIComponent(targetDate)}`);
       if (res.ok) {
         const data = await res.json();
         setQueuedTasksCount(typeof data.queuedCount === 'number' ? data.queuedCount : 0);
@@ -153,7 +183,7 @@ export default function ZohoEvaluationManager() {
     } catch {
       // Best effort
     }
-  }, []);
+  }, [dateSelection]);
 
   const handleSyncQueuedTasks = async () => {
     setIsSyncingTasks(true);

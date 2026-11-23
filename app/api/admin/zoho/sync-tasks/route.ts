@@ -45,22 +45,35 @@ export async function GET(req?: Request) {
       return NextResponse.json({ error: auth.error }, { status: auth.status });
     }
 
+    const url = req?.url ? new URL(req.url) : null;
+    const dateParam = url?.searchParams.get('date');
+    const includeTasks = url?.searchParams.get('includeTasks') === 'true';
+
     let finalQueuedCount = 0;
-    const { count, error } = await supabaseAdmin
+    let countQuery = supabaseAdmin
       .from('zoho_tasks')
       .select('id', { count: 'exact', head: true })
       .eq('sync_status', 'queued');
 
+    if (dateParam) {
+      countQuery = countQuery.eq('task_date', dateParam);
+    }
+
+    const { count, error } = await countQuery;
     const hasSyncStatusColumn = !error;
-    const url = req?.url ? new URL(req.url) : null;
-    const includeTasks = url?.searchParams.get('includeTasks') === 'true';
 
     if (!hasSyncStatusColumn) {
       // Fallback check if sync_status is not yet populated
-      const { data: fallbackTasks } = await supabaseAdmin
+      let fallbackQuery = supabaseAdmin
         .from('zoho_tasks')
-        .select('id, zoho_task_id')
+        .select('id, zoho_task_id, task_date')
         .eq('zoho_status', 'Planned');
+
+      if (dateParam) {
+        fallbackQuery = fallbackQuery.eq('task_date', dateParam);
+      }
+
+      const { data: fallbackTasks } = await fallbackQuery;
 
       finalQueuedCount = (fallbackTasks || []).filter(
         (t: any) => !t.zoho_task_id || String(t.zoho_task_id).startsWith('temp_')
@@ -81,7 +94,6 @@ export async function GET(req?: Request) {
     const monday = new Date(now);
     monday.setDate(now.getDate() + diffToMonday);
     const weekStartStr = monday.toISOString().split('T')[0];
-    const dateParam = url?.searchParams.get('date');
 
     const selectColumns = hasSyncStatusColumn
       ? 'id, user_id, project_name, task_name, task_description, planned_hours, task_date, sync_status, zoho_status, zoho_task_id, zoho_link, created_time'
@@ -149,7 +161,7 @@ export async function GET(req?: Request) {
     const tasks = (rawTasks || []).map((t: any) => {
       const isSynced = t.sync_status === 'synced' || (t.zoho_task_id && !String(t.zoho_task_id).startsWith('temp_'));
       const uInfo = userInfoMap.get(t.user_id);
-      const email = uInfo?.email || t.user_email || '';
+      const email = String(uInfo?.email || t.user_email || '');
       const fallbackName = email ? formatUserName(email) : 'Developer';
       return {
         ...t,

@@ -114,3 +114,55 @@ Source: `lib/zoho/task-quality-validator.ts`
   2. All Developer Subtask Buckets: `Srushti 40`, `Priya 16` (Unassigned)
 * If developers submitted queued tasks, each task is then ingested directly into the developer's pre-created bucket.
 * If the new sprint parent task is not created yet, tasks safely remain in `queued` status until the PM creates the parent task in Zoho.
+
+---
+
+## 8. Admin Planned Tasks Review Modal & Synchronized Views
+
+Source: `components/zoho/zoho-planned-tasks-modal.tsx` & `app/api/admin/zoho/sync-tasks/route.ts`
+
+* **Developer Identity Resolution**:
+  * Tasks display the developer's real name resolved via `user_profiles.name`, `zoho_user_mappings.first_name`, auth metadata `full_name`, or `formatUserName(email)` (e.g. `Juzar Lakdawala`), with their company email address alongside. Generic fallback to "Developer" is strictly prevented whenever profile/mapping data exists.
+* **Spacious Card Layout**:
+  * Modal width expanded to `max-w-5xl` with spacious cards (`p-5 sm:p-6`) utilizing full horizontal space.
+  * Distinct metadata sections: Developer Profile, Project pill, prominent Task Title, formatted Duration badge, and dedicated *"Technical Scope & Acceptance Criteria"* container.
+* **Post-Sync Auto-Navigation & Date Persistence**:
+  * When the admin clicks **`Sync Queued to Zoho`**, the modal automatically switches to the **`[🟢 Synced (Added to Zoho)]`** tab.
+  * The query scopes to the entire active sprint week (`task_date >= weekStartStr`), ensuring tasks scheduled for tomorrow or subsequent sprint days persist in the synced view with their Zoho Task ID and direct deep link.
+
+---
+
+## 9. Developer Assignment & Bucket Hierarchy (Shadow & Others Routing)
+
+Source: `lib/zoho/planned-task-sync.ts`
+
+When synchronizing planned tasks under the Level 1 Weekly Main Task in Zoho Projects, the engine enforces a strict 3-tier container hierarchy to prevent unwanted developer buckets from cluttering sprint views:
+
+1. **Tier 1: Named Developer Bucket**:
+   * If the developer's first name is explicitly stated in the parent task title (e.g. `(Srushti 40, Priya 16)`):
+   * The task is routed directly into their dedicated subtask bucket (`Srushti 40`).
+   * The subtask bucket is unassigned; the work task inside is created by **Senil Shah** and assigned to the developer (`Owner: Srushti Amin`).
+
+2. **Tier 2: Shadow Resource Routing**:
+   * If the parent task mentions a dual allocation like `(Harman/shadow resource 40)`:
+     * If **Harman** adds the task: It is routed into **`Harman 40`**.
+     * If a shadow developer (**Yash**) adds the task: It is routed strictly into **`Shadow 40`** (or `Shadow`).
+   * **No separate `{Developer} {Hours}` bucket (like `Yash 40`) is ever created.**
+   * The work task inside is created by **Senil Shah** and assigned to the developer who did the work (`Owner: Yash Nayi`).
+
+3. **Tier 3: Others Bucket Fallback**:
+   * If the developer is **not** named in the parent task title and the parent task contains **no shadow** reference:
+   * The engine routes the work tasks under an **`Others 40`** (or `Others`) bucket.
+   * If the `Others` container does not exist yet in Zoho, it is created automatically as an unassigned subtask under the Level 1 weekly task.
+   * **No separate developer bucket is created.**
+   * The work task inside `Others` is created by **Senil Shah** and assigned to the developer (`Owner: Yash Nayi`).
+
+---
+
+## 10. Evaluation Immutability (Evaluation Freeze Rule)
+
+Source: `app/api/admin/zoho/users/route.ts` & `lib/zoho/cron.ts`
+
+* **One-Time Finalization**: Once a task's daily evaluation is conducted and stored in `zoho_task_evaluations` / `zoho_daily_evaluations` during the 7:00 PM cutoff, it is **frozen permanently**.
+* **Zero Retroactive Alterations**: Any subsequent changes made in Zoho Projects after that day (such as logging missing hours the next day, modifying descriptions, or appending comments after the evaluation date) are **completely ignored** by the evaluation engine.
+* **Locked Historical Snapshots**: For all past dates (`task_date < today`), the API serves the immutable historical snapshot scores (`overall_score`, `time_score`, `comment_quality_score`, `summary_feedback`), ensuring daily performance records and historical digest rankings remain 100% stable and audit-proof.

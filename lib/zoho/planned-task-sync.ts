@@ -212,19 +212,57 @@ export function parseAllUserBucketsFromTitle(parentTitle: string): Array<{ name:
   if (parenMatch && parenMatch[1]) {
     const pairs = parenMatch[1].split(',');
     for (const pair of pairs) {
-      const match = pair.trim().match(/^([A-Za-z]+)[:\s-]+(\d+(?:\.\d+)?)/);
+      // Matches:
+      // "Srushti 40" -> name: "Srushti", hours: 40
+      // "srushti: 14" -> name: "Srushti", hours: 14
+      // "Harman/shadow resource 40" -> name: "Harman/shadow resource", hours: 40
+      // "shadow 40" -> name: "Shadow", hours: 40
+      // "shadow resource: 20" -> name: "Shadow resource", hours: 20
+      // "Others 20" -> name: "Others", hours: 20
+      const match = pair.trim().match(/^([A-Za-z0-9_/\s-]+?)[:\s-]+(\d+(?:\.\d+)?)$/);
       if (match) {
         const rawName = match[1].trim();
-        const capitalName = rawName.charAt(0).toUpperCase() + rawName.slice(1).toLowerCase();
         const hours = Math.round(parseFloat(match[2]));
         if (!Number.isNaN(hours) && hours > 0) {
-          results.push({ name: capitalName, hours });
+          // If rawName contains a slash (e.g. "Harman/shadow resource" or "Harman/shadow"),
+          // separate into distinct containers: "Harman 40" and "Shadow 40"
+          if (rawName.includes('/')) {
+            const parts = rawName.split('/');
+            for (const p of parts) {
+              const cleanPart = p.trim();
+              if (cleanPart) {
+                const normalized = cleanPart.toLowerCase().includes('shadow')
+                  ? 'Shadow'
+                  : cleanPart.charAt(0).toUpperCase() + cleanPart.slice(1);
+                results.push({ name: normalized, hours });
+              }
+            }
+          } else {
+            const capitalName = rawName.charAt(0).toUpperCase() + rawName.slice(1);
+            results.push({ name: capitalName, hours });
+          }
         }
       }
     }
   }
 
   return results;
+}
+
+/**
+ * Checks if a specific developer first name is explicitly mentioned in the Level 1 parent task title.
+ * Examples:
+ * - "W47 - Solar CRM - 40 hours (Srushti 40, Priya 16)" with "srushti" -> true
+ * - "W47 - Working on the tickets - 40 hours (Harman/shadow resource 40)" with "yash" -> false
+ * - "W47 - Working on the tickets - 40 hours (Harman/shadow resource 40)" with "harman" -> true
+ */
+export function isUserMentionedInTitle(parentTitle: string, userFirstName: string): boolean {
+  if (!parentTitle || !userFirstName) return false;
+  const cleanTitle = parentTitle.toLowerCase();
+  const cleanUser = userFirstName.trim().toLowerCase();
+  const escapedUser = cleanUser.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = new RegExp(`(?:^|[\\s(/,;:-])${escapedUser}(?:[\\s)/,;:-]|$)`, 'i');
+  return pattern.test(cleanTitle);
 }
 
 /**
@@ -269,13 +307,16 @@ export function resolveAllocatedHoursFromTitle(parentTitle: string, userFirstNam
 }
 
 /**
- * Resolves the matching Level 3 subtask bucket under the Level 2 Placeholder Task
- * (e.g. matches "srushti" to "srushti 10" or "Srushti: 14 hours", or falls back to "others 20")
+ * Resolves the matching Level 2 subtask bucket under the Level 1 Weekly Main Task:
+ * 1. Direct user match: matches "srushti" to "srushti 40" or "Srushti: 14 hours".
+ * 2. Shadow match: if user is not directly matched, but a subtask contains "shadow" (e.g. "Harman/shadow resource 40", "shadow 40"),
+ *    routes under the shadow bucket!
+ * 3. Others match: if no shadow bucket exists, matches "others" bucket (e.g. "others 20" or "others 40").
  */
 export function resolveUserSubtaskBucket(
   subtasks: Array<{ id: string; id_string: string; name: string }>,
   userFirstName: string
-): { id: string; name: string; isFallback: boolean } | null {
+): { id: string; name: string; isFallback: boolean; bucketType?: 'user' | 'shadow' | 'others' } | null {
   if (!subtasks || subtasks.length === 0) return null;
 
   const cleanUser = userFirstName.trim().toLowerCase();
@@ -285,6 +326,7 @@ export function resolveUserSubtaskBucket(
     const cleanName = sub.name.trim().toLowerCase();
     return (
       cleanName.startsWith(cleanUser + ' ') ||
+      cleanName.startsWith(cleanUser + '/') ||
       cleanName.startsWith(cleanUser + ':') ||
       cleanName === cleanUser
     );
@@ -295,29 +337,41 @@ export function resolveUserSubtaskBucket(
       id: namedSubtask.id_string || namedSubtask.id,
       name: namedSubtask.name,
       isFallback: false,
+      bucketType: 'user',
     };
   }
 
-  // 2. Fallback match: "others" bucket (e.g., "others 20")
-  const othersSubtask = subtasks.find((sub) =>
-    sub.name.trim().toLowerCase().startsWith('others')
-  );
+  // 2. Shadow bucket match: if subtask contains "shadow" (e.g., "Harman/shadow resource 40", "shadow 40", "shadow resource")
+  const shadowSubtask = subtasks.find((sub) => {
+    const cleanName = sub.name.trim().toLowerCase();
+    return cleanName.includes('shadow');
+  });
+
+  if (shadowSubtask) {
+    return {
+      id: shadowSubtask.id_string || shadowSubtask.id,
+      name: shadowSubtask.name,
+      isFallback: true,
+      bucketType: 'shadow',
+    };
+  }
+
+  // 3. Others bucket match: "others" bucket (e.g., "others 20", "others 40")
+  const othersSubtask = subtasks.find((sub) => {
+    const cleanName = sub.name.trim().toLowerCase();
+    return cleanName.startsWith('others') || cleanName === 'others';
+  });
 
   if (othersSubtask) {
     return {
       id: othersSubtask.id_string || othersSubtask.id,
       name: othersSubtask.name,
       isFallback: true,
+      bucketType: 'others',
     };
   }
 
-  // 3. Fallback to first available subtask
-  const first = subtasks[0];
-  return {
-    id: first.id_string || first.id,
-    name: first.name,
-    isFallback: true,
-  };
+  return null;
 }
 
 /**
@@ -395,10 +449,12 @@ export async function scaffoldProjectWeeklySprintHierarchy(
   for (const u of parsedUsers) {
     const exists = l1Subtasks.some((st: any) => {
       const clean = st.name.trim().toLowerCase();
+      const uName = u.name.trim().toLowerCase();
       return (
-        clean.startsWith(u.name.toLowerCase() + ' ') ||
-        clean.startsWith(u.name.toLowerCase() + ':') ||
-        clean === u.name.toLowerCase()
+        clean.startsWith(uName + ' ') ||
+        clean.startsWith(uName + ':') ||
+        clean === uName ||
+        (uName.includes('shadow') && clean.includes('shadow'))
       );
     });
 
@@ -651,17 +707,38 @@ export async function syncQueuedPlannedTasks(
       let bucket = resolveUserSubtaskBucket(hierarchy.userBuckets, userFirstName);
 
       if (!bucket && mainTaskId && !dryRun) {
-        const capitalUser = userFirstName.charAt(0).toUpperCase() + userFirstName.slice(1);
-        const allocatedHours = resolveAllocatedHoursFromTitle(
-          hierarchy.mainTaskName || '',
-          userFirstName
-        );
-        const bucketName = `${capitalUser} ${allocatedHours}`;
+        const isUserInParentTitle = isUserMentionedInTitle(hierarchy.mainTaskName || '', userFirstName);
+        const hasShadowInParentTitle = (hierarchy.mainTaskName || '').toLowerCase().includes('shadow');
+
+        let targetBucketName = '';
+        let targetBucketType: 'user' | 'shadow' | 'others' = 'user';
+
+        if (isUserInParentTitle) {
+          // Developer explicitly named in parent title
+          const capitalUser = userFirstName.charAt(0).toUpperCase() + userFirstName.slice(1);
+          const allocatedHours = resolveAllocatedHoursFromTitle(
+            hierarchy.mainTaskName || '',
+            userFirstName
+          );
+          targetBucketName = `${capitalUser} ${allocatedHours}`;
+          targetBucketType = 'user';
+        } else if (hasShadowInParentTitle) {
+          // Developer NOT named in parent title, but parent title has shadow (e.g. "Harman/shadow resource 40")
+          // Subtask container is strictly named "Shadow {hours}" (e.g. "Shadow 40")
+          const allocatedHours = resolveAllocatedHoursFromTitle(hierarchy.mainTaskName || '', 'shadow');
+          targetBucketName = `Shadow ${allocatedHours}`;
+          targetBucketType = 'shadow';
+        } else {
+          // Developer NOT named in parent title and NO shadow in parent title -> Others bucket
+          const allocatedHours = resolveAllocatedHoursFromTitle(hierarchy.mainTaskName || '', 'others');
+          targetBucketName = `Others ${allocatedHours}`;
+          targetBucketType = 'others';
+        }
 
         // Create User Subtask directly under Level 1 Main Task (along with Placeholder)
         // Note: person_responsible is strictly omitted so it remains UNASSIGNED
         const bucketRes = await createZohoTask(token!, portalId, projectId, {
-          name: bucketName,
+          name: targetBucketName,
           parent_id: mainTaskId,
           unassigned: true,
         });
@@ -669,13 +746,14 @@ export async function syncQueuedPlannedTasks(
         if (bucketRes.success && bucketRes.taskId) {
           bucket = {
             id: bucketRes.taskId,
-            name: bucketName,
-            isFallback: false,
+            name: targetBucketName,
+            isFallback: targetBucketType !== 'user',
+            bucketType: targetBucketType,
           };
           hierarchy.userBuckets.push({
             id: bucketRes.taskId,
             id_string: bucketRes.taskId,
-            name: bucketName,
+            name: targetBucketName,
           });
         }
       }
