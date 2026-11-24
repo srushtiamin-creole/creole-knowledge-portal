@@ -15,8 +15,27 @@ const mockFrom = vi.fn();
 vi.mock('@/lib/supabase/admin', () => ({
   supabaseAdmin: {
     from: (...args: any[]) => mockFrom(...args),
+    auth: {
+      admin: {
+        listUsers: vi.fn().mockResolvedValue({ data: { users: [] } }),
+      },
+    },
   },
 }));
+
+function createMockQuery(data: any = []) {
+  const query: any = {
+    data,
+    select: vi.fn().mockImplementation(() => query),
+    eq: vi.fn().mockImplementation(() => query),
+    in: vi.fn().mockImplementation(() => query),
+    order: vi.fn().mockImplementation(() => query),
+    limit: vi.fn().mockImplementation(() => Promise.resolve({ data, error: null })),
+    single: vi.fn().mockResolvedValue({ data, error: null }),
+    then: (resolve: any) => resolve({ data, error: null }),
+  };
+  return query;
+}
 
 const mockSyncQueuedPlannedTasks = vi.fn();
 vi.mock('@/lib/zoho/planned-task-sync', () => ({
@@ -39,12 +58,11 @@ describe('Admin Zoho Sync-Tasks API (/api/admin/zoho/sync-tasks)', () => {
 
   it('rejects non-admin users with 403', async () => {
     mockGetUser.mockResolvedValueOnce({ data: { user: { id: 'dev-1' } } });
-    mockFrom.mockReturnValueOnce({
-      select: () => ({
-        eq: () => ({
-          single: async () => ({ data: { role: 'developer' } }),
-        }),
-      }),
+    mockFrom.mockImplementation((table: string) => {
+      if (table === 'user_profiles') {
+        return createMockQuery({ role: 'developer' });
+      }
+      return createMockQuery([]);
     });
 
     const res = await GET();
@@ -55,17 +73,20 @@ describe('Admin Zoho Sync-Tasks API (/api/admin/zoho/sync-tasks)', () => {
 
   it('returns queued task count on GET', async () => {
     mockGetUser.mockResolvedValueOnce({ data: { user: { id: 'admin-1' } } });
-    mockFrom.mockReturnValueOnce({
-      select: () => ({
-        eq: () => ({
-          single: async () => ({ data: { role: 'admin' } }),
-        }),
-      }),
-    });
-    mockFrom.mockReturnValueOnce({
-      select: () => ({
-        eq: async () => ({ count: 5, error: null }),
-      }),
+    mockFrom.mockImplementation((table: string) => {
+      if (table === 'user_profiles') {
+        return createMockQuery({ role: 'admin' });
+      }
+      if (table === 'zoho_tasks') {
+        return createMockQuery([
+          { id: '1', zoho_task_id: null },
+          { id: '2', zoho_task_id: 'temp_1' },
+          { id: '3', zoho_task_id: null },
+          { id: '4', zoho_task_id: 'temp_2' },
+          { id: '5', zoho_task_id: null },
+        ]);
+      }
+      return createMockQuery([]);
     });
 
     const res = await GET();
@@ -76,19 +97,18 @@ describe('Admin Zoho Sync-Tasks API (/api/admin/zoho/sync-tasks)', () => {
 
   it('filters queued task count by date when date query param is provided', async () => {
     mockGetUser.mockResolvedValueOnce({ data: { user: { id: 'admin-1' } } });
-    mockFrom.mockReturnValueOnce({
-      select: () => ({
-        eq: () => ({
-          single: async () => ({ data: { role: 'admin' } }),
-        }),
-      }),
-    });
-    mockFrom.mockReturnValueOnce({
-      select: () => ({
-        eq: () => ({
-          eq: async () => ({ count: 3, error: null }),
-        }),
-      }),
+    mockFrom.mockImplementation((table: string) => {
+      if (table === 'user_profiles') {
+        return createMockQuery({ role: 'admin' });
+      }
+      if (table === 'zoho_tasks') {
+        return createMockQuery([
+          { id: '1', zoho_task_id: null },
+          { id: '2', zoho_task_id: 'temp_1' },
+          { id: '3', zoho_task_id: null },
+        ]);
+      }
+      return createMockQuery([]);
     });
 
     const req = new Request('http://localhost/api/admin/zoho/sync-tasks?date=2026-11-24');
@@ -100,30 +120,18 @@ describe('Admin Zoho Sync-Tasks API (/api/admin/zoho/sync-tasks)', () => {
 
   it('falls back to zoho_status = Planned excluding synced tasks when sync_status column is missing', async () => {
     mockGetUser.mockResolvedValueOnce({ data: { user: { id: 'admin-1' } } });
-    mockFrom.mockReturnValueOnce({
-      select: () => ({
-        eq: () => ({
-          single: async () => ({ data: { role: 'admin' } }),
-        }),
-      }),
-    });
-    // First call throws 42703 (sync_status not found)
-    mockFrom.mockReturnValueOnce({
-      select: () => ({
-        eq: async () => ({ count: null, error: { code: '42703', message: 'column sync_status does not exist' } }),
-      }),
-    });
-    // Fallback call
-    mockFrom.mockReturnValueOnce({
-      select: () => ({
-        eq: async () => ({
-          data: [
-            { id: 't-1', zoho_task_id: 'temp_123' },
-            { id: 't-2', zoho_task_id: null },
-            { id: 't-3', zoho_task_id: '568690000123' }, // Already synced with real Zoho ID, excluded!
-          ],
-        }),
-      }),
+    mockFrom.mockImplementation((table: string) => {
+      if (table === 'user_profiles') {
+        return createMockQuery({ role: 'admin' });
+      }
+      if (table === 'zoho_tasks') {
+        return createMockQuery([
+          { id: 't-1', zoho_task_id: 'temp_123' },
+          { id: 't-2', zoho_task_id: null },
+          { id: 't-3', zoho_task_id: '568690000123' }, // Already synced with real Zoho ID, excluded!
+        ]);
+      }
+      return createMockQuery([]);
     });
 
     const res = await GET();
@@ -134,12 +142,11 @@ describe('Admin Zoho Sync-Tasks API (/api/admin/zoho/sync-tasks)', () => {
 
   it('triggers sync on POST and returns result', async () => {
     mockGetUser.mockResolvedValueOnce({ data: { user: { id: 'admin-1' } } });
-    mockFrom.mockReturnValueOnce({
-      select: () => ({
-        eq: () => ({
-          single: async () => ({ data: { role: 'admin' } }),
-        }),
-      }),
+    mockFrom.mockImplementation((table: string) => {
+      if (table === 'user_profiles') {
+        return createMockQuery({ role: 'admin' });
+      }
+      return createMockQuery([]);
     });
 
     mockSyncQueuedPlannedTasks.mockResolvedValueOnce({
@@ -167,12 +174,11 @@ describe('Admin Zoho Sync-Tasks API (/api/admin/zoho/sync-tasks)', () => {
 
   it('handles missing parent task gracefully without error on POST', async () => {
     mockGetUser.mockResolvedValueOnce({ data: { user: { id: 'admin-1' } } });
-    mockFrom.mockReturnValueOnce({
-      select: () => ({
-        eq: () => ({
-          single: async () => ({ data: { role: 'admin' } }),
-        }),
-      }),
+    mockFrom.mockImplementation((table: string) => {
+      if (table === 'user_profiles') {
+        return createMockQuery({ role: 'admin' });
+      }
+      return createMockQuery([]);
     });
 
     mockSyncQueuedPlannedTasks.mockResolvedValueOnce({

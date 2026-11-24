@@ -806,7 +806,7 @@ export async function fetchZohoTaskSubtasks(
   try {
     const apiBase = process.env.ZOHO_API_BASE_URL || 'https://projectsapi.zoho.in/restapi';
     const res = await fetch(
-      `${apiBase}/portal/${portalId}/projects/${projectId}/tasks/${parentTaskId}/subtasks/`,
+      `${apiBase}/portal/${portalId}/projects/${projectId}/tasks/${parentTaskId}/subtasks/?range=100&status=all`,
       {
         headers: { Authorization: `Zoho-oauthtoken ${token}` },
       }

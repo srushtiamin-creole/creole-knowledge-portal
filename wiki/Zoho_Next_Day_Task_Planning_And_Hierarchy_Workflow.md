@@ -119,8 +119,8 @@ The sync engine automatically detects the active sprint weekly parent task direc
    * **If $W_{\max}$ is CLOSED** (e.g., `W46` is closed and `W47` is not created yet): The engine returns `null`.
 3. **Strict Zero-Fallback Policy**:
    * If the latest week in the project is closed, the system **never falls back** to older or previous weeks (e.g., it will never attach new tasks into `W46` or an older open `W45`).
-   * All planned tasks safely remain in CKP Supabase with `sync_status = 'queued'`.
-   * The manual **Sync Task [N]** button lights up in the dashboard header until the PM creates the new week parent task in Zoho.
+   * **Zero Loose-Task Rule**: If no matching subtask container (`User`, `Shadow`, or `Others`) exists or can be parsed from the parent task title, the task is **never attached loose directly under the Level 1 parent task**. It strictly remains in CKP with `sync_status = 'queued'` until the PM/Admin allocates the developer or creates a `Shadow` / `Others` container in Zoho.
+   * All un-synced planned tasks safely remain in CKP Supabase with `sync_status = 'queued'`.
 
 ---
 
@@ -139,10 +139,11 @@ CKP Auth User (juzar@creolestudios.com)
 ```
 
 ### 2. `parent_id` (Folder Placement in Zoho)
-The system checks the developer's first name against existing Level 2 subtasks under the Weekly Main Task:
-* If the user is **Priya** &rarr; Matches Level 2 subtask `priya 10` &rarr; `parent_id = 1892000000099002`.
-* If the user is **Krunal** &rarr; Matches Level 2 subtask `krunal 10` &rarr; `parent_id = 1892000000099003`.
-* If the user is **Aman** (no named subtask) &rarr; **Automatic fallback to `others 20`** &rarr; `parent_id = 1892000000099004`.
+The system checks the developer's name against existing Level 2 subtasks under the Weekly Main Task:
+* If the user is **Priya** &rarr; Matches Level 2 subtask `Priya 16` &rarr; `parent_id = 1892000000099002`.
+* If the user is not in parent title, but `Shadow 40` exists &rarr; Routes to `Shadow 40` container &rarr; `parent_id = 1892000000099003`.
+* If no user bucket and no `Shadow` exists, but `Others 20` exists &rarr; Routes to `Others 20` container &rarr; `parent_id = 1892000000099004`.
+* If **none** of user bucket, `Shadow`, or `Others` exists &rarr; **Task is NOT added to Zoho and stays in CKP queue** (`sync_status = 'queued'`) to preserve 4-tier sprint structure integrity.
 
 ### 3. `person_responsible` (Task Ownership in Zoho)
 Even if Aman's task is nested under `others 20`, the Zoho task creation payload sets:

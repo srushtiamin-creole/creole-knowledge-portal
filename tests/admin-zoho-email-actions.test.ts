@@ -31,8 +31,9 @@ vi.mock('@/lib/supabase/admin', () => ({
         data: [],
         select: vi.fn().mockImplementation(() => queryObj),
         eq: vi.fn().mockImplementation(() => queryObj),
-        maybeSingle: vi.fn().mockResolvedValue({ data: null }),
-        single: vi.fn().mockResolvedValue({ data: null }),
+        neq: vi.fn().mockImplementation(() => queryObj),
+        maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
+        single: vi.fn().mockResolvedValue({ data: null, error: null }),
       };
       return queryObj;
     }),
@@ -51,6 +52,7 @@ vi.mock('@/lib/zoho/client', () => ({
   fetchZohoUserTasks: (...args: any[]) => mockFetchZohoUserTasks(...args),
   fetchZohoTaskDetails: (...args: any[]) => mockFetchZohoTaskDetails(...args),
   fetchZohoTaskComments: (...args: any[]) => mockFetchZohoTaskComments(...args),
+  parseZohoTimesheetHours: vi.fn(() => 0),
   stripHtml: (str: string) => str ? str.replace(/<[^>]*>/g, '') : '',
   parseDurationToMinutes: (d: string) => {
     if (!d) return 0;

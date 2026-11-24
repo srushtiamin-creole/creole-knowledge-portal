@@ -59,12 +59,10 @@ export default function ZohoEvaluationManager() {
   const [showReport, setShowReport] = useState(false);
   const [showCriteriaModal, setShowCriteriaModal] = useState(false);
   const [showPlannedTasksModal, setShowPlannedTasksModal] = useState(false);
-  const [isSyncingTasks, setIsSyncingTasks] = useState(false);
   const [queuedTasksCount, setQueuedTasksCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [isLiveZoho, setIsLiveZoho] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
-  const [isSyncing, setIsSyncing] = useState(false);
   const [emailNotification, setEmailNotification] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
   // Zoho-style Date Selection (Week, Month, Range, Day)
@@ -136,21 +134,7 @@ export default function ZohoEvaluationManager() {
     }
   }, [dateSelection]);
 
-  const handleSyncFromZoho = async () => {
-    setIsSyncing(true);
-    try {
-      const res = await fetch('/api/admin/zoho/sync', { method: 'POST' });
-      const data = await res.json();
-      if (data.success) {
-        setLastSyncedAt(data.lastSyncedAt);
-        await fetchUsers();
-      }
-    } catch (err) {
-      console.error('[ZohoEvaluationManager] Sync error:', err);
-    } finally {
-      setIsSyncing(false);
-    }
-  };
+
 
   const fetchQueuedTasksCount = useCallback(async () => {
     try {
@@ -553,19 +537,7 @@ export default function ZohoEvaluationManager() {
               </div>
             </div>
 
-            {/* Sync Zoho Button on Top Right */}
-            <div className="flex items-center gap-2.5 shrink-0 self-start sm:self-auto">
-              <button
-                type="button"
-                onClick={handleSyncFromZoho}
-                disabled={isSyncing}
-                className="text-xs font-bold px-3.5 py-2 rounded-xl bg-white dark:bg-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700/80 flex items-center gap-1.5 shadow-xs transition-all cursor-pointer active:scale-95 disabled:opacity-60"
-                title="Synchronize latest tasks from Zoho Projects"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 text-[#34c4f2] ${isSyncing ? 'animate-spin' : ''}`} />
-                <span>{isSyncing ? 'Syncing...' : 'Sync Zoho'}</span>
-              </button>
-            </div>
+
           </div>
 
           {/* Filter Bar Below User Info: Date Filter Picker & Generate Report Button */}

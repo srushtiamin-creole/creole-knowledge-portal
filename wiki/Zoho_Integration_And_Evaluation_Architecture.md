@@ -640,7 +640,7 @@ Administrators have granular, selective control over daily evaluation emails dir
    - Includes individual 12:30 PM automated daily email toggles per developer.
 2. **Inner View (Inspecting a Developer)**:
    - Back arrow icon button (`←`) enables instant return to the all-users list.
-   - Developer identity (Name, Email, Role, Seniority & Experience badge, AI Subscriptions) sits cleanly in the header with an individual Sync Zoho action.
+   - Developer identity (Name, Email, Role, Seniority & Experience badge, AI Subscriptions) sits cleanly in the header with streamlined profile information (redundant manual sync action removed in favor of automated cron sync).
    - Positioned directly below the identity header is the dedicated period filter (`ZohoDateFilterPicker` supporting Week, Month, and Custom Date Range) alongside the **Generate Report** action.
    - Changing the period displays an immediate animated loader (`RefreshCw` spinner and dedicated loading state) across the filter bar, summary metrics, and task activity list, disabling actions until calculations complete for maximum UX responsiveness.
    - Blue Button (**Generate Report**): Generates a dedicated period evaluation report specifically scoped to the selected range/month/week.

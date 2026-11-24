@@ -128,8 +128,67 @@ describe('Planned Task Sync Engine (Option B: Single Table & 4-Tier Hierarchy)',
       expect(bucket?.bucketType).toBe('user');
     });
 
-    it('parses composite bucket names like shadow resource from parent title into distinct containers', () => {
+    it('routes shadow resource to shadow bucket even if accidental user-named bucket exists when user is not in parent title', () => {
+      const subtasks = [
+        { id: 'sub-1', id_string: 'sub-1', name: 'Week 47 - Placeholder Task' },
+        { id: 'sub-2', id_string: 'sub-2', name: 'Yash 40' },
+        { id: 'sub-3', id_string: 'sub-3', name: 'Harman/shadow resource 40' },
+        { id: 'sub-4', id_string: 'sub-4', name: 'Harman 40' },
+      ];
+
+      const parentTitle = 'W47 - Working on the tickets - 40 hours (Harman/shadow resource 40)';
+
+      // Yash is NOT named in parent title, so Yash is a shadow developer and routes to Harman/shadow resource 40
+      const yashBucket = resolveUserSubtaskBucket(subtasks, 'yash', parentTitle);
+      expect(yashBucket).toBeDefined();
+      expect(yashBucket?.id).toBe('sub-3');
+      expect(yashBucket?.name).toBe('Harman/shadow resource 40');
+      expect(yashBucket?.bucketType).toBe('shadow');
+      expect(yashBucket?.isFallback).toBe(true);
+
+      // Harman IS named in parent title, so Harman routes to Harman 40
+      const harmanBucket = resolveUserSubtaskBucket(subtasks, 'harman', parentTitle);
+      expect(harmanBucket).toBeDefined();
+      expect(harmanBucket?.id).toBe('sub-4');
+      expect(harmanBucket?.name).toBe('Harman 40');
+      expect(harmanBucket?.bucketType).toBe('user');
+      expect(harmanBucket?.isFallback).toBe(false);
+    });
+
+
+    it('parses composite bucket names with slash into a single combined container', () => {
       const title = 'W47 - Working on the tickets - 40 hours (Harman/shadow resource 40)';
+      const buckets = parseAllUserBucketsFromTitle(title);
+      expect(buckets).toEqual([
+        { name: 'Harman/shadow resource', hours: 40 },
+      ]);
+    });
+
+    it('parses composite Srushti/other with slash and routes unlisted developer to it', () => {
+      const title = 'W47 - Frontend Updates - 40 hours (Srushti/other 40)';
+      const buckets = parseAllUserBucketsFromTitle(title);
+      expect(buckets).toEqual([
+        { name: 'Srushti/Other', hours: 40 },
+      ]);
+
+      const subtasks = [
+        { id: 'sub-place', id_string: 'sub-place', name: 'Week 47 - Placeholder Task' },
+        { id: 'sub-srushti-other', id_string: 'sub-srushti-other', name: 'Srushti/Other 40' },
+      ];
+
+      // Srushti routes to Srushti/Other 40 as user container
+      const srushtiBucket = resolveUserSubtaskBucket(subtasks, 'srushti', title);
+      expect(srushtiBucket?.id).toBe('sub-srushti-other');
+      expect(srushtiBucket?.bucketType).toBe('user');
+
+      // Unlisted dev (Aman) routes to Srushti/Other 40 as others fallback container
+      const amanBucket = resolveUserSubtaskBucket(subtasks, 'aman', title);
+      expect(amanBucket?.id).toBe('sub-srushti-other');
+      expect(amanBucket?.bucketType).toBe('others');
+    });
+
+    it('parses comma-separated allocations into distinct separate containers', () => {
+      const title = 'W47 - Working on the tickets - 80 hours (Harman 40, shadow 40)';
       const buckets = parseAllUserBucketsFromTitle(title);
       expect(buckets).toEqual([
         { name: 'Harman', hours: 40 },
@@ -652,6 +711,77 @@ describe('Planned Task Sync Engine (Option B: Single Table & 4-Tier Hierarchy)',
       expect(result.skippedCount).toBe(1);
       // Under Scenario A: email is suppressed because 0 tasks were synced to Zoho
       expect(result.adminEmailSent).toBeUndefined();
+    });
+
+    it('keeps task queued and skips sync when no matching subtask container (User, Shadow, or Others) can be found or created', async () => {
+      const mockQueuedTasks = [
+        {
+          id: 'task-uuid-unplanned-dev',
+          user_id: 'user-aman-id',
+          zoho_project_id: 'proj-no-bucket',
+          project_name: 'Solar CRM',
+          task_name: 'Optimize Query',
+          task_description: 'Fix DB indexes',
+          planned_hours: 4.0,
+          task_date: '2026-11-23',
+          sync_status: 'queued',
+        },
+      ];
+
+      const supabaseMock = await import('../supabase/admin');
+      (supabaseMock.supabaseAdmin.from as any).mockImplementation((table: string) => {
+        if (table === 'zoho_tasks') {
+          return {
+            select: vi.fn().mockReturnThis(),
+            eq: vi.fn().mockReturnThis(),
+            update: vi.fn().mockReturnThis(),
+            then: (resolve: any) => resolve({ data: mockQueuedTasks, error: null }),
+          };
+        }
+        if (table === 'zoho_user_mappings') {
+          return {
+            select: vi.fn().mockReturnThis(),
+            eq: vi.fn().mockReturnThis(),
+            single: vi.fn().mockResolvedValue({
+              data: { zoho_user_id: 'zoho-aman-55', zoho_user_email: 'aman.shah@creolestudios.com' },
+              error: null,
+            }),
+          };
+        }
+        return {
+          select: vi.fn().mockReturnThis(),
+          eq: vi.fn().mockReturnThis(),
+          single: vi.fn().mockResolvedValue({ data: null, error: null }),
+          then: (resolve: any) => resolve({ data: [], error: null }),
+        };
+      });
+
+      vi.spyOn(client, 'getZohoAccessToken').mockResolvedValue('mock-token');
+      // Parent task exists, but only mentions Srushti (no Aman, no Shadow, no Others)
+      vi.spyOn(client, 'fetchZohoProjectTasks').mockResolvedValue([
+        {
+          id: 'main-task-w47',
+          id_string: 'main-task-w47',
+          name: 'W47 - Solar CRM - 40 hours (Srushti 40)',
+        },
+      ]);
+      // Only placeholder and Srushti subtasks exist
+      vi.spyOn(client, 'fetchZohoTaskSubtasks').mockResolvedValue([
+        { id: 'sub-place', id_string: 'sub-place', name: 'Week 47 - Placeholder Task' },
+        { id: 'sub-srushti', id_string: 'sub-srushti', name: 'Srushti 40' },
+      ]);
+
+      const createSpy = vi.spyOn(client, 'createZohoTask');
+
+      const result = await syncQueuedPlannedTasks('2026-11-23', { dryRun: false });
+
+      expect(result.totalQueued).toBe(1);
+      expect(result.syncedCount).toBe(0);
+      expect(result.skippedCount).toBe(1);
+      expect(result.details[0].status).toBe('skipped');
+      expect(result.details[0].error).toContain('No matching subtask container (User, Shadow, or Others) found');
+      // Verify no task was created loosely under main-task-w47
+      expect(createSpy).not.toHaveBeenCalled();
     });
   });
 });
