@@ -513,21 +513,27 @@ export async function syncQueuedPlannedTasks(
     details: [],
   };
 
-  // 1. Fetch queued planned tasks (targetDate commented out for testing as requested)
+  // 1. Fetch queued planned tasks for the target date
   let queuedTasks: any[] | null = null;
   const { data: primaryData, error: dbErr } = await supabaseAdmin
     .from('zoho_tasks')
-    .select('id, user_id, zoho_project_id, project_name, task_name, task_description, planned_hours, task_date, sync_status')
-    // .eq('task_date', targetDate) // Commented out for testing
-    .eq('sync_status', 'queued');
+    .select('id, user_id, zoho_project_id, project_name, task_name, task_description, planned_hours, task_date, sync_status, zoho_task_id')
+    .eq('task_date', targetDate);
 
-  if (dbErr) {
+  if (!dbErr && primaryData) {
+    // Include tasks that are un-synced (zoho_task_id is missing or temp_, or sync_status is queued)
+    queuedTasks = primaryData.filter((t: any) =>
+      !t.zoho_task_id ||
+      String(t.zoho_task_id).startsWith('temp_') ||
+      t.sync_status === 'queued'
+    );
+  } else if (dbErr) {
     if (dbErr.code === '42703' || dbErr.message?.includes('sync_status')) {
       console.warn('[planned-task-sync] sync_status column not yet migrated, falling back to zoho_status = Planned');
       const { data: fallbackData, error: fallbackErr } = await supabaseAdmin
         .from('zoho_tasks')
         .select('id, user_id, zoho_project_id, project_name, task_name, task_description, planned_hours, task_date, zoho_task_id')
-        // .eq('task_date', targetDate) // Commented out for testing
+        .eq('task_date', targetDate)
         .eq('zoho_status', 'Planned');
 
       if (fallbackErr) {
@@ -543,7 +549,7 @@ export async function syncQueuedPlannedTasks(
       return result;
     }
   } else {
-    queuedTasks = primaryData;
+    queuedTasks = [];
   }
 
   result.totalQueued = queuedTasks?.length || 0;

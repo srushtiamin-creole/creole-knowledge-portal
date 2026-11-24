@@ -794,6 +794,7 @@ export default function ZohoEvaluationManager() {
       {showPlannedTasksModal && (
         <ZohoPlannedTasksModal
           isOpen={showPlannedTasksModal}
+          targetDate={todayStr}
           onClose={() => setShowPlannedTasksModal(false)}
           onSyncComplete={() => {
             void fetchQueuedTasksCount();

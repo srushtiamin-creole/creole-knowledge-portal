@@ -46,7 +46,13 @@ async function handleMondayDispatch(req: Request) {
     }
 
     const { searchParams } = new URL(req.url);
-    const dateParam = searchParams.get('date') || formatDateYYYYMMDD(new Date());
+    const todayIST = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+    const dateParam = searchParams.get('date') || todayIST;
     const dryRunParam = searchParams.get('dryRun');
     const dryRun = dryRunParam === 'true' || dryRunParam === '1';
 

@@ -72,12 +72,14 @@ interface ZohoPlannedTasksModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSyncComplete?: () => void;
+  targetDate?: string;
 }
 
 export function ZohoPlannedTasksModal({
   isOpen,
   onClose,
   onSyncComplete,
+  targetDate,
 }: ZohoPlannedTasksModalProps) {
   const [tasks, setTasks] = useState<PlannedTaskItem[]>([]);
   const [queuedCount, setQueuedCount] = useState<number>(0);
@@ -89,6 +91,15 @@ export function ZohoPlannedTasksModal({
     type: 'success' | 'error';
     message: string;
   } | null>(null);
+
+  const effectiveDate = useMemo(() => {
+    return targetDate || new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+  }, [targetDate]);
 
   const toggleTaskExpand = (taskId: string) => {
     setExpandedTaskIds((prev) => {
@@ -105,7 +116,7 @@ export function ZohoPlannedTasksModal({
   const fetchTasks = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/admin/zoho/sync-tasks?includeTasks=true');
+      const res = await fetch(`/api/admin/zoho/sync-tasks?includeTasks=true&date=${effectiveDate}`);
       if (res.ok) {
         const data = await res.json();
         setTasks(data.tasks || []);
@@ -116,7 +127,7 @@ export function ZohoPlannedTasksModal({
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [effectiveDate]);
 
   useEffect(() => {
     if (isOpen) {
@@ -132,6 +143,7 @@ export function ZohoPlannedTasksModal({
       const res = await fetch('/api/admin/zoho/sync-tasks', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ targetDate: effectiveDate }),
       });
       const data = await res.json();
 
@@ -166,11 +178,13 @@ export function ZohoPlannedTasksModal({
 
   if (!isOpen) return null;
 
-  const syncedCount = tasks.filter((t) => t.sync_status === 'synced' || (t.zoho_task_id && !t.zoho_task_id.startsWith('temp_'))).length;
+  const isTaskSynced = (t: PlannedTaskItem) => Boolean(t.zoho_task_id && !t.zoho_task_id.startsWith('temp_'));
+
+  const syncedCount = tasks.filter(isTaskSynced).length;
   const pendingCount = tasks.length - syncedCount;
 
   const displayedTasks = tasks.filter((task) => {
-    const isSynced = task.sync_status === 'synced' || (task.zoho_task_id && !task.zoho_task_id.startsWith('temp_'));
+    const isSynced = isTaskSynced(task);
     if (activeTab === 'queued') return !isSynced;
     if (activeTab === 'synced') return isSynced;
     return true;
@@ -411,7 +425,7 @@ export function ZohoPlannedTasksModal({
                         <div className="divide-y divide-zinc-100 dark:divide-zinc-800/80">
                           {userGroup.tasks.map((task) => {
                             const isExpanded = expandedTaskIds.has(task.id);
-                            const isSynced = task.sync_status === 'synced' || (task.zoho_task_id && !task.zoho_task_id.startsWith('temp_'));
+                            const isSynced = isTaskSynced(task);
 
                             return (
                               <div key={task.id} className="transition-colors hover:bg-zinc-50/40 dark:hover:bg-zinc-800/20">

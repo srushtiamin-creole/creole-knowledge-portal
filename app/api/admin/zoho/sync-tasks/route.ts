@@ -49,71 +49,24 @@ export async function GET(req?: Request) {
     const dateParam = url?.searchParams.get('date');
     const includeTasks = url?.searchParams.get('includeTasks') === 'true';
 
-    let finalQueuedCount = 0;
-    let countQuery = supabaseAdmin
-      .from('zoho_tasks')
-      .select('id', { count: 'exact', head: true })
-      .eq('sync_status', 'queued');
+    // Target date defaults strictly to today in IST (Asia/Kolkata)
+    const todayIST = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
 
-    if (dateParam) {
-      countQuery = countQuery.eq('task_date', dateParam);
-    }
+    const effectiveDate = dateParam || todayIST;
 
-    const { count, error } = await countQuery;
-    const hasSyncStatusColumn = !error;
+    const selectColumns = 'id, user_id, project_name, task_name, task_description, planned_hours, task_date, sync_status, zoho_status, zoho_task_id, zoho_link, created_time';
 
-    if (!hasSyncStatusColumn) {
-      // Fallback check if sync_status is not yet populated
-      let fallbackQuery = supabaseAdmin
-        .from('zoho_tasks')
-        .select('id, zoho_task_id, task_date')
-        .eq('zoho_status', 'Planned');
-
-      if (dateParam) {
-        fallbackQuery = fallbackQuery.eq('task_date', dateParam);
-      }
-
-      const { data: fallbackTasks } = await fallbackQuery;
-
-      finalQueuedCount = (fallbackTasks || []).filter(
-        (t: any) => !t.zoho_task_id || String(t.zoho_task_id).startsWith('temp_')
-      ).length;
-    } else {
-      finalQueuedCount = count || 0;
-    }
-
-    if (!includeTasks) {
-      return NextResponse.json({ queuedCount: finalQueuedCount });
-    }
-
-    // Fetch tasks for admin inspection
-    // Calculate start of current week (Monday) so all tasks for current sprint week are included
-    const now = new Date();
-    const day = now.getDay();
-    const diffToMonday = (day === 0 ? -6 : 1) - day;
-    const monday = new Date(now);
-    monday.setDate(now.getDate() + diffToMonday);
-    const weekStartStr = monday.toISOString().split('T')[0];
-
-    const selectColumns = hasSyncStatusColumn
-      ? 'id, user_id, project_name, task_name, task_description, planned_hours, task_date, sync_status, zoho_status, zoho_task_id, zoho_link, created_time'
-      : 'id, user_id, project_name, task_name, task_description, planned_hours, task_date, zoho_status, zoho_task_id, zoho_link, created_time';
-
-    let query = supabaseAdmin
+    const { data: rawTasks } = await supabaseAdmin
       .from('zoho_tasks')
       .select(selectColumns)
-      .order('task_date', { ascending: false })
-      .order('created_time', { ascending: false });
-
-    if (dateParam) {
-      query = query.eq('task_date', dateParam);
-    } else {
-      query = hasSyncStatusColumn
-        ? query.or(`task_date.gte.${weekStartStr},sync_status.eq.queued,zoho_status.eq.Planned`)
-        : query.or(`task_date.gte.${weekStartStr},zoho_status.eq.Planned`);
-    }
-
-    const { data: rawTasks } = await query.limit(100);
+      .eq('task_date', effectiveDate)
+      .order('created_time', { ascending: false })
+      .limit(100);
 
     // Fetch user profiles & mappings & auth users to enrich tasks with developer names and emails
     const userIds = Array.from(new Set((rawTasks || []).map((t: any) => t.user_id).filter(Boolean)));
@@ -159,17 +112,24 @@ export async function GET(req?: Request) {
     }
 
     const tasks = (rawTasks || []).map((t: any) => {
-      const isSynced = t.sync_status === 'synced' || (t.zoho_task_id && !String(t.zoho_task_id).startsWith('temp_'));
+      // A task is strictly synced if and only if it has a real permanent Zoho ID (not starting with temp_)
+      const isRealSynced = Boolean(t.zoho_task_id && !String(t.zoho_task_id).startsWith('temp_'));
       const uInfo = userInfoMap.get(t.user_id);
       const email = String(uInfo?.email || t.user_email || '');
       const fallbackName = email ? formatUserName(email) : 'Developer';
       return {
         ...t,
-        sync_status: t.sync_status || (isSynced ? 'synced' : 'queued'),
+        sync_status: isRealSynced ? 'synced' : 'queued',
         user_name: uInfo?.name || fallbackName,
         user_email: email,
       };
     });
+
+    const finalQueuedCount = tasks.filter((t: any) => t.sync_status === 'queued').length;
+
+    if (!includeTasks) {
+      return NextResponse.json({ queuedCount: finalQueuedCount });
+    }
 
     return NextResponse.json({
       queuedCount: finalQueuedCount,
@@ -194,13 +154,20 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: auth.error }, { status: auth.status });
     }
 
-    let targetDate = new Date().toISOString().split('T')[0];
+    const todayIST = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+
+    let targetDate = todayIST;
     let scaffoldOnly = false;
     let projectIds: string[] | undefined = undefined;
     try {
       const body = await req.json();
-      if (body?.taskDate) {
-        targetDate = body.taskDate;
+      if (body?.targetDate || body?.taskDate) {
+        targetDate = body.targetDate || body.taskDate;
       }
       if (body?.scaffoldOnly) {
         scaffoldOnly = Boolean(body.scaffoldOnly);

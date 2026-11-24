@@ -164,6 +164,7 @@ export async function POST(req: Request) {
       planned_hours: Number(hoursNum.toFixed(2)),
       task_date: targetDate,
       zoho_status: 'Planned',
+      sync_status: 'queued',
       created_time: new Date().toISOString(),
       zoho_task_id: `temp_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
       zoho_link: 'https://projects.zoho.in',

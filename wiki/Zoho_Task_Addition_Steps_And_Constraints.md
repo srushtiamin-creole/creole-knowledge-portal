@@ -127,9 +127,10 @@ Source: `components/zoho/zoho-planned-tasks-modal.tsx` & `app/api/admin/zoho/syn
 * **Spacious Card Layout**:
   * Modal width expanded to `max-w-5xl` with spacious cards (`p-5 sm:p-6`) utilizing full horizontal space.
   * Distinct metadata sections: Developer Profile, Project pill, prominent Task Title, formatted Duration badge, and dedicated *"Technical Scope & Acceptance Criteria"* container.
-* **Post-Sync Auto-Navigation & Date Persistence**:
-  * When the admin clicks **`Sync Queued to Zoho`**, the modal automatically switches to the **`[🟢 Synced (Added to Zoho)]`** tab.
-  * The query scopes to the entire active sprint week (`task_date >= weekStartStr`), ensuring tasks scheduled for tomorrow or subsequent sprint days persist in the synced view with their Zoho Task ID and direct deep link.
+* **Post-Sync Auto-Navigation & Real Zoho ID Validation**:
+  * **Strict Single-Day Scoping**: The review modal queries strictly for the target work date (`task_date = effectiveDate`), keeping views clean and focused on today's tasks without past clutter.
+  * **Real Zoho ID Gate**: A task is strictly classified as **Synced** if and only if it has a permanent Zoho Task ID (does not start with `temp_`). Any task with a `temp_` ID is placed in **Queued (Waiting to Add)**.
+  * When the admin clicks **`Sync Queued to Zoho`**, the modal synchronizes today's queued tasks into Zoho Projects and automatically switches to the **`[🟢 Synced (Added to Zoho)]`** tab with direct deep links.
 
 ---
 
