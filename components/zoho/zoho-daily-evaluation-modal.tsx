@@ -12,7 +12,7 @@ import {
   Layers,
 } from 'lucide-react';
 import { ZohoTaskItem, ZohoUserSummary } from '@/lib/zoho/service';
-import { formatMinutesToClock, formatZohoDurationToClock, parseDurationToMinutes } from '@/lib/zoho/client';
+import { formatMinutesToClock, formatZohoDurationToClock, parseDurationToMinutes, parseZohoTimesheetHours } from '@/lib/zoho/client';
 import { calculateTimeAdherence } from '@/lib/zoho/heuristics';
 import { ZohoMetricTooltip } from './zoho-metric-tooltip';
 
@@ -60,11 +60,11 @@ export default function ZohoDailyEvaluationModal({
 
   // Aggregate daily time statistics
   const totalPlannedMins = day.tasks.reduce(
-    (acc, t) => acc + (t.plannedMinutes != null ? t.plannedMinutes : parseDurationToMinutes(t.plannedHours) || 240),
+    (acc, t) => acc + (t.plannedMinutes != null ? t.plannedMinutes : parseZohoTimesheetHours(t.plannedHours) || parseDurationToMinutes(t.plannedHours) || 240),
     0
   );
   const totalActualMins = day.tasks.reduce(
-    (acc, t) => acc + (t.actualMinutes != null ? t.actualMinutes : parseDurationToMinutes(t.actualHours) || 0),
+    (acc, t) => acc + (t.actualMinutes != null ? t.actualMinutes : parseZohoTimesheetHours(t.actualHours) || 0),
     0
   );
 

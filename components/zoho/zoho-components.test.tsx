@@ -11,7 +11,7 @@ import ZohoTaskModal from './zoho-task-modal';
 import ZohoDailyEvaluationModal from './zoho-daily-evaluation-modal';
 import ZohoWeeklyEvaluationModal from './zoho-weekly-evaluation-modal';
 import ZohoMetricTooltip from './zoho-metric-tooltip';
-import { formatZohoDurationToClock, formatMinutesToClock } from '@/lib/zoho/client';
+import { formatZohoDurationToClock, formatMinutesToClock, parseDurationToMinutes, parseZohoTimesheetHours } from '@/lib/zoho/client';
 import ZohoReportModal, { calculatePeriodCapacity } from './zoho-report-modal';
 import ZohoEvaluationManager from './zoho-evaluation-manager';
 import { ZohoTaskItem, ZohoUserSummary, getMockZohoData, buildWeeklyPerformanceReports, isRefreshmentTask, formatDateYYYYMMDD } from '@/lib/zoho/service';
@@ -1158,6 +1158,25 @@ describe('Zoho Frontend Components', () => {
       expect(formatMinutesToClock(93)).toBe('1:33');
       expect(formatZohoDurationToClock(1.55)).toBe('1:33');
       expect(formatZohoDurationToClock('1.55')).toBe('1:33');
+
+      // Exact times logged by users in Zoho Projects (e.g. 4:25, 0:07, 2:02)
+      expect(formatZohoDurationToClock(4.25)).toBe('4:25');
+      expect(formatZohoDurationToClock('4.25')).toBe('4:25');
+      expect(formatZohoDurationToClock(0.07)).toBe('0:07');
+      expect(formatZohoDurationToClock('0.07')).toBe('0:07');
+      expect(formatZohoDurationToClock(2.02)).toBe('2:02');
+      expect(formatZohoDurationToClock('2.02')).toBe('2:02');
+
+      // Invariant: parseDurationToMinutes and parseZohoTimesheetHours match Zoho timesheet literal minutes
+      expect(parseDurationToMinutes(4.25)).toBe(265);
+      expect(parseDurationToMinutes('4.25')).toBe(265);
+      expect(parseZohoTimesheetHours(4.25)).toBe(265);
+      expect(parseDurationToMinutes(0.07)).toBe(7);
+      expect(parseDurationToMinutes('0.07')).toBe(7);
+      expect(parseZohoTimesheetHours(0.07)).toBe(7);
+      expect(parseDurationToMinutes(2.02)).toBe(122);
+      expect(parseDurationToMinutes('2.02')).toBe(122);
+      expect(parseZohoTimesheetHours(2.02)).toBe(122);
     });
   });
 

@@ -34,6 +34,17 @@ vi.mock('@/lib/zoho/client', () => ({
     const parts = d.split(':');
     return parseInt(parts[0] || '0', 10) * 60 + parseInt(parts[1] || '0', 10);
   },
+  parseZohoTimesheetHours: (d: any) => {
+    if (!d) return 0;
+    const s = String(d).trim();
+    if (s.includes(':')) {
+      const parts = s.split(':');
+      return parseInt(parts[0] || '0', 10) * 60 + parseInt(parts[1] || '0', 10);
+    }
+    const num = parseFloat(s);
+    return Number.isNaN(num) ? 0 : Math.round(num * 60);
+  },
+  formatZohoDurationToClock: (d: any) => (d ? String(d) : '0:00'),
   extractPlannedMinutesFromTask: (_dur: any, _work: any, _name: any) => 240,
 }));
 

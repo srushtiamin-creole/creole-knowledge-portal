@@ -1,4 +1,5 @@
 import type { PullRequestEvidence } from '@/lib/github/pr-types';
+import { formatZohoDurationToClock } from '@/lib/zoho/client';
 export interface TaskEmailItem {
   taskName: string;
   projectName: string;
@@ -146,8 +147,8 @@ export function generateDailyEvaluationEmail(payload: DailyEvaluationEmailPayloa
         const statusBadgeText = isDone ? '#15803d' : isQA ? '#2563eb' : '#475569';
         const statusBadgeBorder = isDone ? '#86efac' : isQA ? '#bfdbfe' : '#e2e8f0';
 
-        const taskPlannedClock = formatHoursToClock(task.plannedHours);
-        const taskActualClock = formatHoursToClock(task.actualHours);
+        const taskPlannedClock = formatZohoDurationToClock(task.plannedHours);
+        const taskActualClock = formatZohoDurationToClock(task.actualHours);
 
         return `
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; margin-bottom: 8px; box-shadow: 0 1px 2px rgba(0,0,0,0.03);">

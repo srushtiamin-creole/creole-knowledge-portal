@@ -61,6 +61,9 @@ export interface DailyZohoEvaluationCronOptions {
   allowWeekend?: boolean;
   skipWeekend?: boolean;
   skipNextDaySync?: boolean;
+  targetUserEmail?: string;
+  skipDigest?: boolean;
+  skipSeniorCC?: boolean;
 }
 
 /**
@@ -156,9 +159,14 @@ export async function runDailyZohoEvaluationCron(
     const ckpUsers = authData?.users?.filter((u) => u.last_sign_in_at != null) || [];
     const { data: profiles } = await supabaseAdmin.from('user_profiles').select('*');
 
-    // Filter out administrators from evaluation
+    const targetEmailNormalized = options?.targetUserEmail ? options.targetUserEmail.toLowerCase().trim() : null;
+
+    // Filter out administrators from evaluation (or filter to specific target user)
     const nonAdminUsers = ckpUsers.filter((authUser) => {
       const email = (authUser.email || '').toLowerCase().trim();
+      if (targetEmailNormalized) {
+        return email === targetEmailNormalized;
+      }
       const profile = profiles?.find(
         (p) => p.user_id === authUser.id || (p.email && p.email.toLowerCase().trim() === email)
       );
@@ -377,12 +385,22 @@ export async function runDailyZohoEvaluationCron(
           }
         }
 
-        // Strictly 0 if unlogged in Zoho Projects
-        const actualHours = Math.round((actualMins / 60) * 100) / 100;
-        const plannedHours = Math.round((plannedMins / 60) * 100) / 100;
+        // Preserve exact Zoho Projects H.MM timesheet duration (e.g. 4h 25m -> 4.25, 0h 7m -> 0.07, 2h 2m -> 2.02)
+        const actualHours = (() => {
+          if (actualMins <= 0) return 0;
+          const h = Math.floor(actualMins / 60);
+          const m = Math.round(actualMins % 60);
+          return parseFloat(`${h}.${m.toString().padStart(2, '0')}`);
+        })();
+        const plannedHours = (() => {
+          if (plannedMins <= 0) return 0;
+          const h = Math.floor(plannedMins / 60);
+          const m = Math.round(plannedMins % 60);
+          return parseFloat(`${h}.${m.toString().padStart(2, '0')}`);
+        })();
 
-        userPlannedHours += plannedHours;
-        userActualHours += actualHours;
+        userPlannedHours += (plannedMins / 60);
+        userActualHours += (actualMins / 60);
 
         const statusName = raw.status?.name || 'In Progress';
         const statusLower = statusName.toLowerCase();
@@ -570,7 +588,9 @@ export async function runDailyZohoEvaluationCron(
       totalCommentsIngested += userCommentsCount;
 
       const dailyScore = userTaskCount > 0 ? Math.round((userScoreSum / userTaskCount) * 10) : 0;
-      const dailySummary = `Completed ${userDoneTasks}/${userTaskCount} task(s) on ${targetDate}. Logged ${userActualHours}h vs ${userPlannedHours}h planned. Average score: ${dailyScore / 10}/10.`;
+      const formattedPlannedHours = Math.round(userPlannedHours * 100) / 100;
+      const formattedActualHours = Math.round(userActualHours * 100) / 100;
+      const dailySummary = `Completed ${userDoneTasks}/${userTaskCount} task(s) on ${targetDate}. Logged ${formattedActualHours}h vs ${formattedPlannedHours}h planned. Average score: ${dailyScore / 10}/10.`;
 
       // Persist daily evaluation aggregation
       if (!dryRun && userTaskCount > 0) {
@@ -583,8 +603,8 @@ export async function runDailyZohoEvaluationCron(
               done_tasks: userDoneTasks,
               qa_review_tasks: userQATasks,
               delayed_tasks: userDelayedTasks,
-              total_planned_hours: userPlannedHours,
-              total_actual_hours: userActualHours,
+              total_planned_hours: formattedPlannedHours,
+              total_actual_hours: formattedActualHours,
               daily_score: dailyScore,
               daily_summary: dailySummary,
             },
@@ -605,8 +625,8 @@ export async function runDailyZohoEvaluationCron(
             userRole: (profile?.current_role as string) || (profile?.role as string) || 'Developer',
             date: targetDate,
             dailyScore,
-            totalPlannedHours: Math.round(userPlannedHours * 100) / 100,
-            totalActualHours: Math.round(userActualHours * 100) / 100,
+            totalPlannedHours: formattedPlannedHours,
+            totalActualHours: formattedActualHours,
             taskCount: userTaskCount,
             doneTasks: userDoneTasks,
             delayedTasks: userDelayedTasks,
@@ -618,9 +638,10 @@ export async function runDailyZohoEvaluationCron(
             portalUrl: process.env.APP_URL || process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000',
           };
 
+          const ccEmails = options?.skipSeniorCC ? [] : seniorEmails;
           const emailResult = await sendDailyEvaluationEmail({
             to: email,
-            cc: seniorEmails,
+            cc: ccEmails,
             payload: emailPayload,
             dryRun,
           });
@@ -678,7 +699,8 @@ export async function runDailyZohoEvaluationCron(
     let digestDelivered = false;
     let digestRecipientsCount = 0;
 
-    if (digestUserRows.length > 0) {
+    const shouldSendDigest = !options?.skipDigest && !targetEmailNormalized;
+    if (digestUserRows.length > 0 && shouldSendDigest) {
       try {
         const adminEmails = await getDigestRecipientEmails();
 

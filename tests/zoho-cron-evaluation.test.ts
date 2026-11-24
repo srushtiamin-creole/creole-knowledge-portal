@@ -30,6 +30,18 @@ vi.mock('@/lib/zoho/client', () => ({
     if (s === '4:00') return 240;
     return 0;
   },
+  parseZohoTimesheetHours: (d: any) => {
+    if (!d || d === '0' || d === '0.0' || d === '0:00') return 0;
+    if (typeof d === 'number') return Math.round(d * 60);
+    const s = String(d).trim();
+    if (s.includes(':')) {
+      const parts = s.split(':');
+      return parseInt(parts[0] || '0', 10) * 60 + parseInt(parts[1] || '0', 10);
+    }
+    const num = parseFloat(s);
+    return Number.isNaN(num) ? 0 : Math.round(num * 60);
+  },
+  formatZohoDurationToClock: (d: any) => (d ? String(d) : '0:00'),
 }));
 
 import { runDailyZohoEvaluationCron } from '@/lib/zoho/cron';

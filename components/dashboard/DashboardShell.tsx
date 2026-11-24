@@ -27,17 +27,21 @@ const TAB_HREFS: Record<TabKey, string> = {
 function tabFromLocation(
   pathname: string | null | undefined,
   tabParam: string | null,
+  showAllTabs = false,
 ): TabKey {
   if (pathname?.startsWith('/dashboard/zoho-evaluation')) return 'zoho';
-  if (pathname?.startsWith('/blog-roulette')) return 'roulette';
   if (tabParam === 'zoho') return 'zoho';
-  if (tabParam === 'past') return 'past';
-  if (tabParam === 'activity') return 'activity';
-  if (tabParam === 'leaderboard') return 'leaderboard';
-  return 'daily';
+  if (showAllTabs) {
+    if (pathname?.startsWith('/blog-roulette')) return 'roulette';
+    if (tabParam === 'past') return 'past';
+    if (tabParam === 'activity') return 'activity';
+    if (tabParam === 'leaderboard') return 'leaderboard';
+    return 'daily';
+  }
+  return 'zoho';
 }
 
-const TABS: { key: TabKey; label: string; icon: React.ReactNode }[] = [
+const ALL_TABS: { key: TabKey; label: string; icon: React.ReactNode }[] = [
   { key: 'daily', label: 'Daily Blog', icon: <Newspaper size={18} /> },
   { key: 'past', label: 'Past Blogs', icon: <History size={18} /> },
   { key: 'activity', label: 'Activity Tracker', icon: <BarChart3 size={18} /> },
@@ -46,11 +50,15 @@ const TABS: { key: TabKey; label: string; icon: React.ReactNode }[] = [
   { key: 'zoho', label: 'Zoho', icon: <CheckSquare size={18} /> },
 ];
 
+// User dashboard displays only the Zoho tab; all other tabs are hidden from the user.
+const ZOHO_ONLY_TABS: { key: TabKey; label: string; icon: React.ReactNode }[] = [
+  { key: 'zoho', label: 'Zoho', icon: <CheckSquare size={18} /> },
+];
+
 /**
- * Full user-dashboard layout: a dark sidebar holding the brand, the four
- * vertical navigation tabs, the reading streak, and the weekly activity widget;
- * and a main area that renders the active tab. On mobile the sidebar becomes a
- * slide-in drawer. Shared by the dashboard hub, blog roulette, and `/preview`.
+ * Full user-dashboard layout: a dark sidebar holding the brand, navigation tab(s),
+ * the reading streak, and the weekly activity widget; and a main area that renders
+ * the active tab. On mobile the sidebar becomes a slide-in drawer.
  */
 export default function DashboardShell({
   displayName,
@@ -59,6 +67,8 @@ export default function DashboardShell({
   user,
   profile,
   children,
+  showAllTabs = false,
+  showWidgets = showAllTabs,
 }: {
   displayName: string;
   displayDomain: string;
@@ -66,11 +76,13 @@ export default function DashboardShell({
   user?: any;
   profile?: any;
   children?: ReactNode;
+  showAllTabs?: boolean;
+  showWidgets?: boolean;
 }) {
   const activeUser = user;
   const activeProfile = profile;
   const isAdmin = activeProfile?.role === 'admin';
-  const [previewTab, setPreviewTab] = useState<TabKey>('daily');
+  const [previewTab, setPreviewTab] = useState<TabKey>(showAllTabs ? 'daily' : 'zoho');
   const [stats, setStats] = useState<WeeklyStats | null>(null);
   const [streak, setStreak] = useState(0);
   const [pastDate, setPastDate] = useState<ISODate | null>(null);
@@ -82,19 +94,24 @@ export default function DashboardShell({
   const isPreview = Boolean(pathname?.startsWith('/preview'));
   const active: TabKey = isPreview
     ? previewTab
-    : tabFromLocation(pathname, searchParams.get('tab'));
+    : tabFromLocation(pathname, searchParams.get('tab'), showAllTabs);
 
-  // Seamless redirect from /dashboard?tab=zoho to /dashboard/zoho-evaluation
+  const tabs = showAllTabs ? ALL_TABS : ZOHO_ONLY_TABS;
+
+  // Seamless redirect from /dashboard to /dashboard/zoho-evaluation
   const tabParam = searchParams.get('tab');
   useEffect(() => {
     if (tabParam === 'zoho' && pathname === '/dashboard') {
-      router.replace('/dashboard/zoho-evaluation');
+      router.replace?.('/dashboard/zoho-evaluation');
+    } else if (!showAllTabs && pathname === '/dashboard') {
+      router.replace?.('/dashboard/zoho-evaluation');
     }
-  }, [tabParam, pathname, router]);
+  }, [tabParam, pathname, showAllTabs, router]);
 
   // Refresh stats + streak on tab change so the sidebar reflects reading time /
   // quiz results logged while on the Daily tab.
   useEffect(() => {
+    if (!showWidgets) return;
     async function fetchActivityData() {
       try {
         const res = await fetch('/api/activity');
@@ -117,7 +134,7 @@ export default function DashboardShell({
       }
     }
     void fetchActivityData();
-  }, [active]);
+  }, [active, showWidgets]);
 
   // Restore a past-blog date from the query string after a cross-page jump.
   const dateFromQuery = searchParams.get('date') as ISODate;
@@ -176,7 +193,7 @@ export default function DashboardShell({
 
         {/* Vertical tab navigation */}
         <nav aria-label="Dashboard sections" className="space-y-1.5 relative z-10">
-          {TABS.map((tab) => {
+          {tabs.map((tab) => {
             const isActive = active === tab.key;
             return (
               <Link
@@ -212,23 +229,26 @@ export default function DashboardShell({
           })}
         </nav>
 
-        {/* Reading streak */}
-        <div className="mt-6 relative z-10 flex items-center gap-3 px-4 py-3 rounded-xl bg-zinc-100 dark:bg-zinc-900/40 border border-zinc-200 dark:border-zinc-800">
-          <Flame size={18} className="text-brand shrink-0" />
-          <div>
-            <p className="text-sm font-black text-zinc-900 dark:text-white leading-none tabular-nums">
-              {streak} day{streak === 1 ? '' : 's'}
-            </p>
-            <p className="text-[10px] text-zinc-500 dark:text-zinc-500 font-bold uppercase tracking-widest mt-0.5">
-              Reading streak
-            </p>
-          </div>
-        </div>
+        {/* Reading streak & Activity tracker widgets (hidden when only Zoho tab is active) */}
+        {showWidgets && (
+          <>
+            <div className="mt-6 relative z-10 flex items-center gap-3 px-4 py-3 rounded-xl bg-zinc-100 dark:bg-zinc-900/40 border border-zinc-200 dark:border-zinc-800">
+              <Flame size={18} className="text-brand shrink-0" />
+              <div>
+                <p className="text-sm font-black text-zinc-900 dark:text-white leading-none tabular-nums">
+                  {streak} day{streak === 1 ? '' : 's'}
+                </p>
+                <p className="text-[10px] text-zinc-500 dark:text-zinc-500 font-bold uppercase tracking-widest mt-0.5">
+                  Reading streak
+                </p>
+              </div>
+            </div>
 
-        {/* Activity tracker widget, below the third tab */}
-        <div className="mt-4 relative z-10">
-          <SidebarActivityWidget stats={stats} />
-        </div>
+            <div className="mt-4 relative z-10">
+              <SidebarActivityWidget stats={stats} />
+            </div>
+          </>
+        )}
 
         {/* Footer (logout / preview badge) */}
         <div className="mt-auto pt-6 border-t border-zinc-200 dark:border-zinc-800 relative z-10">{footer}</div>

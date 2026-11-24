@@ -318,10 +318,20 @@ export async function syncLiveZohoTasks(forceRefresh = false): Promise<{
               actualMins = Math.round(totalMins);
             }
           }
-          // Strictly keep actualMins as 0 if user has not logged hours in Zoho Projects
-          const actualHours = Math.round((actualMins / 60) * 100) / 100;
-          const plannedHours = Math.round((plannedMins / 60) * 100) / 100;
-          totalHoursLogged += actualHours;
+          // Preserve exact Zoho Projects H.MM timesheet duration (e.g. 4h 25m -> 4.25, 0h 7m -> 0.07, 2h 2m -> 2.02)
+          const actualHours = (() => {
+            if (actualMins <= 0) return 0;
+            const h = Math.floor(actualMins / 60);
+            const m = Math.round(actualMins % 60);
+            return parseFloat(`${h}.${m.toString().padStart(2, '0')}`);
+          })();
+          const plannedHours = (() => {
+            if (plannedMins <= 0) return 0;
+            const h = Math.floor(plannedMins / 60);
+            const m = Math.round(plannedMins % 60);
+            return parseFloat(`${h}.${m.toString().padStart(2, '0')}`);
+          })();
+          totalHoursLogged += (actualMins / 60);
 
 
           const isDelayed =
@@ -477,6 +487,8 @@ export async function syncLiveZohoTasks(forceRefresh = false): Promise<{
             isQAReview,
             plannedHours,
             actualHours,
+            plannedMinutes: plannedMins,
+            actualMinutes: actualMins,
             taskDate: taskDateStr,
             zohoLink,
             comments: taskComments,

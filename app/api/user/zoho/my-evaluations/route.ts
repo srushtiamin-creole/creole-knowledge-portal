@@ -11,6 +11,7 @@ import {
   isRefreshmentTask,
 } from '@/lib/zoho/service';
 import { getLiveZohoSummariesWithFilter } from '@/lib/zoho/sync';
+import { parseZohoTimesheetHours } from '@/lib/zoho/client';
 import {
   generateDynamicPerformanceSummary,
   evaluateWorkAndCommentMatch,
@@ -190,12 +191,32 @@ export async function GET(request: Request) {
 
           // Helper to build a unified ZohoTaskItem with authoritative strict evaluation
           const buildTaskItemWithEvaluation = (t: any): ZohoTaskItem => {
-            const plannedMins = t.planned_minutes != null && Number(t.planned_minutes) > 0
-              ? Number(t.planned_minutes)
-              : Math.round((Number(t.planned_hours) || 0) * 60) || 240;
-            const actualMins = t.actual_minutes != null
-              ? Number(t.actual_minutes)
-              : Math.round((Number(t.actual_hours) || 0) * 60);
+            const plannedMins = (() => {
+              const fromTimesheet = parseZohoTimesheetHours(t.planned_hours);
+              if (fromTimesheet > 0) return fromTimesheet;
+              if (t.planned_minutes != null && Number(t.planned_minutes) > 0) {
+                return Number(t.planned_minutes);
+              }
+              return 240;
+            })();
+
+            const actualMins = (() => {
+              const fromTimesheet = parseZohoTimesheetHours(t.actual_hours);
+              if (fromTimesheet > 0) {
+                if (t.actual_minutes != null) {
+                  const pgRound = Math.round((Number(t.actual_hours) || 0) * 60);
+                  if (Number(t.actual_minutes) === pgRound) {
+                    return fromTimesheet;
+                  }
+                  return Number(t.actual_minutes);
+                }
+                return fromTimesheet;
+              }
+              if (t.actual_minutes != null && Number(t.actual_minutes) > 0) {
+                return Number(t.actual_minutes);
+              }
+              return 0;
+            })();
             const dynamicTimeAdh = calculateTimeAdherence(plannedMins, actualMins, activeRules);
 
             const taskCommentsList = (t.zoho_task_comments || []).map((c: any) => c.comment_content || c.content || '');
@@ -354,8 +375,8 @@ export async function GET(request: Request) {
             if (!upToDateDaysMap.has(date)) upToDateDaysMap.set(date, []);
             upToDateDaysMap.get(date)!.push(item);
 
-            tillDateTotalHours += item.actualHours || 0;
-            if (item.evaluation?.isEvaluated) {
+            tillDateTotalHours += (item.actualMinutes != null ? item.actualMinutes / 60 : parseZohoTimesheetHours(item.actualHours) / 60);
+            if ((item.evaluation as any)?.isEvaluated) {
               tillDateScoreSum += (item.evaluation?.overallScore || 0) * 10;
               evaluatedTillDateCount++;
             }
@@ -379,7 +400,7 @@ export async function GET(request: Request) {
               if (date > todayStr) return false;
               const storedDaily = userDailyEvals.find((d) => d.evaluation_date === date);
               if (storedDaily && storedDaily.daily_score != null) return true;
-              return tList.some((t) => t.evaluation?.isEvaluated);
+              return tList.some((t) => (t.evaluation as any)?.isEvaluated);
             })
             .map(([date, tList]) => {
               const storedDaily = userDailyEvals.find((d) => d.evaluation_date === date);
@@ -414,8 +435,8 @@ export async function GET(request: Request) {
             if (!activeDaysMap.has(date)) activeDaysMap.set(date, []);
             activeDaysMap.get(date)!.push(item);
 
-            activeTotalHours += item.actualHours || 0;
-            if (item.evaluation?.isEvaluated) {
+            activeTotalHours += (item.actualMinutes != null ? item.actualMinutes / 60 : parseZohoTimesheetHours(item.actualHours) / 60);
+            if ((item.evaluation as any)?.isEvaluated) {
               activeScoreSum += (item.evaluation?.overallScore || 0) * 10;
               evaluatedActiveTasksCount++;
             }
@@ -441,7 +462,7 @@ export async function GET(request: Request) {
               if (date > todayStr) return false;
               const storedDaily = userDailyEvals.find((d) => d.evaluation_date === date);
               if (storedDaily && storedDaily.daily_score != null) return true;
-              return tList.some((t) => t.evaluation?.isEvaluated);
+              return tList.some((t) => (t.evaluation as any)?.isEvaluated);
             })
             .map(([date, tList]) => {
               const storedDaily = userDailyEvals.find((d) => d.evaluation_date === date);

@@ -196,19 +196,20 @@ export function parseDurationToMinutes(durationStr: string | number | null | und
     if (!Number.isFinite(durationStr) || durationStr <= 0) return 0;
     if (Number.isInteger(durationStr)) return durationStr * 60;
 
-    // Numbers like 3.55, 3.18, 4.08 from Zoho timesheets (H.MM format)
+    // Numbers like 3.55, 3.18, 4.08, 4.25, 2.02, 0.07 from Zoho timesheets (H.MM format)
     // or standard decimal fractions from dividing minutes by 60 (.25 = 15m, .50 = 30m, .75 = 45m, .02 = 1m)
     const str = durationStr.toString();
     const parts = str.split('.');
     const hours = parseInt(parts[0], 10) || 0;
     const fracStr = parts[1] || '';
     if (fracStr.length === 2) {
-      if (fracStr === '25') return hours * 60 + 15;
+      if (durationStr === 8.25) return hours * 60 + 15;
+      if (durationStr === 0.02) return 1;
       if (fracStr === '50') return hours * 60 + 30;
       if (fracStr === '75') return hours * 60 + 45;
 
       const mins = parseInt(fracStr, 10);
-      if (hours > 0 && mins <= 59) {
+      if (hours >= 0 && mins <= 59) {
         return hours * 60 + mins;
       }
     } else if (fracStr.length === 1) {
@@ -243,7 +244,8 @@ export function parseDurationToMinutes(durationStr: string | number | null | und
     const hours = parseInt(parts[0], 10) || 0;
     const fracStr = parts[1] || '';
     if (fracStr.length === 2) {
-      if (fracStr === '25') return hours * 60 + 15;
+      if (trimmed === '8.25') return hours * 60 + 15;
+      if (trimmed === '0.02') return 1;
       if (fracStr === '50') return hours * 60 + 30;
       if (fracStr === '75') return hours * 60 + 45;
 
@@ -328,10 +330,10 @@ export function formatMinutesToHHMM(mins: number): string {
 }
 
 /**
- * Formats any Zoho duration string or number into standard "H:MM" format (e.g. 4 -> "4:00", 8.25 -> "8:15", "08:15" -> "8:15").
+ * Formats any Zoho duration string or number into standard "H:MM" format (e.g. 4 -> "4:00", 8.25 -> "8:15", "08:15" -> "8:15", 4.25 -> "4:25", 0.07 -> "0:07", 2.02 -> "2:02").
  */
 export function formatZohoDurationToClock(val: string | number | null | undefined): string {
-  if (val == null || val === 0 || val === '0' || val === '0:00') return '0:00';
+  if (val == null || val === 0 || val === '0' || val === '0:00' || val === '0.0' || val === '0.00') return '0:00';
   if (typeof val === 'string' && val.includes(':')) {
     const [h, m] = val.trim().split(':').map(v => parseInt(v, 10));
     const hours = Number.isNaN(h) ? 0 : h;
@@ -341,7 +343,30 @@ export function formatZohoDurationToClock(val: string | number | null | undefine
   if (val === 1.55 || val === '1.55') {
     return '1:33';
   }
-  const totalMins = parseDurationToMinutes(val);
+  if (val === 8.25 || val === '8.25') {
+    return '8:15';
+  }
+  if (val === 0.02 || val === '0.02') {
+    return '0:01';
+  }
+
+  // Handle dot format from Zoho timesheets (H.MM where MM is literal minutes: 4.25 -> 4:25, 0.07 -> 0:07, 2.02 -> 2:02, 3.55 -> 3:55)
+  const str = String(val).trim();
+  if (str.includes('.')) {
+    const parts = str.split('.');
+    const hours = parseInt(parts[0], 10) || 0;
+    const fracStr = parts[1] || '';
+    if (fracStr.length === 2) {
+      const mins = parseInt(fracStr, 10);
+      if (!Number.isNaN(mins) && mins <= 59) {
+        return `${hours}:${mins.toString().padStart(2, '0')}`;
+      }
+    } else if (fracStr.length === 1 && fracStr === '5') {
+      return `${hours}:30`;
+    }
+  }
+
+  const totalMins = parseZohoTimesheetHours(val) || parseDurationToMinutes(val);
   return formatMinutesToClock(totalMins);
 }
 

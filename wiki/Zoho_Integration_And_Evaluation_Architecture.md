@@ -700,10 +700,15 @@ Administrators have granular, selective control over daily evaluation emails dir
 1. **Dynamic Host Resolution**:
    - Both `daily-evaluation-email.ts` and `daily-digest-email.ts` resolve the base URL using `payload.portalUrl || process.env.APP_URL || process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'`.
    - Strips trailing slashes cleanly and prevents hardcoded production domain fallbacks from breaking local and staging environments.
-2. **User Dashboard Zoho Tab Linking**:
+2. **User Dashboard Zoho-Only Tab Menu Architecture**:
+   - In `DashboardShell.tsx`, the user dashboard navigation menu strictly isolates and displays **only the Zoho tab** (`ZOHO_ONLY_TABS`), hiding all other legacy tabs (Daily Blog, Past Blogs, Activity Tracker, Leaderboard, Blog Roulette) from normal user navigation.
+   - The blog-related sidebar widgets (**Reading Streak** card and **This Week** weekly activity widget) are also hidden by default in user dashboard mode.
+   - Any access to `/dashboard` automatically redirects to `/dashboard/zoho-evaluation` so employees immediately land on their Zoho evaluation and task planning workspace.
+   - For preview/testing environments requiring full tab navigation, optional `showAllTabs` and `showWidgets` props are supported while maintaining default Zoho-only isolation for all user dashboard sessions.
+3. **User Dashboard Zoho Tab Linking**:
    - The primary CTA button ("View in Knowledge Portal &rarr;") routes users directly to `/dashboard/zoho-evaluation`, which is the user portal's dedicated Zoho Evaluation tab within `DashboardShell`.
    - Added seamless redirect in `DashboardShell.tsx` from `/dashboard?tab=zoho` to `/dashboard/zoho-evaluation` and in `next.config.ts` from `/dashboard/zoho` to `/dashboard/zoho-evaluation`.
-3. **Deep-Link Authentication Preservation**:
+4. **Deep-Link Authentication Preservation**:
    - In `middleware.ts`, unauthenticated requests to `/dashboard/zoho-evaluation` preserve the target path in the login query parameter: `/?next=%2Fdashboard%2Fzoho-evaluation`.
    - `app/page.tsx` forwards `next` through OAuth redirects (`options.redirectTo`), and `app/auth/callback/route.ts` honors `next` so users land directly on their Zoho evaluation after completing authentication.
 
@@ -755,4 +760,25 @@ Administrators have granular, selective control over daily evaluation emails dir
    - Renders a clean consolidated rollup at the bottom showing total active days, total actual hours logged, target period capacity hours, capacity utilization percentage, and composite period score.
 3. **Print & PDF Optimization**:
    - Structured with `break-inside-avoid` on daily cards to prevent awkward breaks across pages during print and PDF generation.
+
+### 12.10 Zoho Timesheet Logged Hours Parsing & Exact Clock Display Architecture
+1. **Zoho Projects Timesheet Log Representation**:
+   - In Zoho Projects, timesheet logs are exported and formatted in `H.MM` (e.g., `4.25` representing 4 hours and 25 minutes, `2.02` representing 2 hours and 2 minutes, and `0.07` representing 0 hours and 7 minutes).
+   - The digits following the decimal point represent literal clock minutes (`MM`), not decimal hundredths of an hour.
+2. **Discrepancy Root Causes**:
+   - **Postgres Generated Column**: In the database schema, `zoho_daily_task_items.actual_minutes` was defined as `ROUND(actual_hours * 60)`. When storing `4.25`, Postgres computed `4.25 * 60 = 255` minutes (`4:15`) instead of 265 minutes (`4:25`). Similarly, `0.07` was computed as `0.07 * 60 = 4.2` minutes (`0:04`) instead of 7 minutes (`0:07`).
+   - **Sub-Hour Zero Handling**: `parseDurationToMinutes` previously checked `if (hours > 0 && mins <= 59)`, skipping durations less than 1 hour where `hours === 0` (e.g., `0.07`), forcing them down the floating-point fallback path.
+   - **Legacy Fractional Minute Overrides**: Hardcoded fraction mappings (such as converting all `.25` endings to 15 minutes) incorrectly mutated valid timesheet logs like `4.25` into `4:15`.
+3. **Unified Resolution & Architecture**:
+   - **Enhanced Client Parsing (`lib/zoho/client.ts`)**:
+     - `parseZohoTimesheetHours`: Correctly handles both string and numeric inputs, supporting `hours >= 0 && mins <= 59`. Accurately translates `4.25` -> 265 mins (`4:25`), `0.07` -> 7 mins (`0:07`), and `2.02` -> 122 mins (`2:02`), while preserving targeted backward compatibility for legacy decimal inputs.
+     - `formatZohoDurationToClock`: Converts durations directly into clock strings (`H:MM`) without floating-point distortion.
+   - **API Layer Normalization (`app/api/user/zoho/my-evaluations/route.ts`, `app/api/admin/zoho/users/route.ts`)**:
+     - `buildTaskItemWithEvaluation`: Recomputes `actualMins` and `plannedMins` via `parseZohoTimesheetHours(item.actualHours)` whenever the Postgres column reflects the decimal calculation (`actual_minutes === Math.round(actual_hours * 60)`).
+     - Rollup hours (`tillDateTotalHours`, `activeTotalHours`) accumulate accurate minutes and divide by 60 for exact fractional hour representations.
+   - **Sync & Ingestion Pipeline (`lib/zoho/sync.ts`, `lib/zoho/cron.ts`)**:
+     - Ingestion preserves exact `H.MM` strings in `actualHours` and `plannedHours` and supplies accurate `actualMinutes` directly to downstream consumers.
+   - **Component Rendering**:
+     - Modals and task cards (`ZohoDailyEvaluationModal`, `ZohoTaskCard`, `ZohoTaskModal`) aggregate and display exact logged times matching Zoho Projects.
+
 

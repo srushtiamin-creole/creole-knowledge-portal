@@ -27,9 +27,14 @@ vi.mock('@/lib/supabase/admin', () => ({
           select: vi.fn().mockReturnValue(mockFromSelect()),
         };
       }
-      return {
-        select: vi.fn().mockReturnValue({ data: [] }),
+      const queryObj: any = {
+        data: [],
+        select: vi.fn().mockImplementation(() => queryObj),
+        eq: vi.fn().mockImplementation(() => queryObj),
+        maybeSingle: vi.fn().mockResolvedValue({ data: null }),
+        single: vi.fn().mockResolvedValue({ data: null }),
       };
+      return queryObj;
     }),
   },
 }));
@@ -52,6 +57,17 @@ vi.mock('@/lib/zoho/client', () => ({
     const parts = d.split(':');
     return parseInt(parts[0] || '0', 10) * 60 + parseInt(parts[1] || '0', 10);
   },
+  parseZohoTimesheetHours: (d: any) => {
+    if (!d) return 0;
+    const s = String(d).trim();
+    if (s.includes(':')) {
+      const parts = s.split(':');
+      return parseInt(parts[0] || '0', 10) * 60 + parseInt(parts[1] || '0', 10);
+    }
+    const num = parseFloat(s);
+    return Number.isNaN(num) ? 0 : Math.round(num * 60);
+  },
+  formatZohoDurationToClock: (d: any) => (d ? String(d) : '0:00'),
 }));
 
 const mockSendDailyEvaluationEmail = vi.fn();

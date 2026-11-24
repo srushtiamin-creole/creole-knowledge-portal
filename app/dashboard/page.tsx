@@ -41,6 +41,9 @@ export default function DashboardPage() {
 
       setProfile(userProfile as UserProfileSchema | null);
       setLoading(false);
+      if (typeof router.replace === 'function') {
+        router.replace('/dashboard/zoho-evaluation');
+      }
     }
     void getInitialData();
   }, [supabase, router]);
