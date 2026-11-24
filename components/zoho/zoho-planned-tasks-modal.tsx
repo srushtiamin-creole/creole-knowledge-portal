@@ -131,8 +131,7 @@ export function ZohoPlannedTasksModal({
 
   useEffect(() => {
     if (isOpen) {
-      setSyncFeedback(null);
-      void fetchTasks();
+      void Promise.resolve().then(fetchTasks);
     }
   }, [isOpen, fetchTasks]);
 
@@ -175,8 +174,6 @@ export function ZohoPlannedTasksModal({
       setIsSyncing(false);
     }
   };
-
-  if (!isOpen) return null;
 
   const isTaskSynced = (t: PlannedTaskItem) => Boolean(t.zoho_task_id && !t.zoho_task_id.startsWith('temp_'));
 
@@ -240,6 +237,8 @@ export function ZohoPlannedTasksModal({
       };
     });
   }, [displayedTasks]);
+
+  if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
