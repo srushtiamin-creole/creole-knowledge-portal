@@ -122,18 +122,18 @@ export async function POST(request: Request) {
         .eq('user_id', authUser.id)
         .eq('task_date', targetDate);
 
-      let userPlannedHours = 0;
-      let userActualHours = 0;
-      let userDoneTasks = 0;
-      let userDelayedTasks = 0;
-      let userQATasks = 0;
-      let scoreSum = 0;
-      const userEmailTasks: TaskEmailItem[] = [];
-      const userStrengths: string[] = [];
-      const userImprovements: string[] = [];
-
       // If already evaluated in database, use authoritative database records directly
       if (dbTasks && dbTasks.length > 0) {
+        let userPlannedHours = 0;
+        let userActualHours = 0;
+        let userDoneTasks = 0;
+        let userDelayedTasks = 0;
+        let userQATasks = 0;
+        let scoreSum = 0;
+        const userEmailTasks: TaskEmailItem[] = [];
+        const userStrengths: string[] = [];
+        const userImprovements: string[] = [];
+
         for (const t of dbTasks) {
           const raw = t.zoho_task_evaluations?.[0];
           const plannedHours = Number(t.planned_hours) || 0;
