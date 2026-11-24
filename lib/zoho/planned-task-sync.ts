@@ -87,12 +87,12 @@ export function getCreoleSprintWeekNumber(dateStr: string): number {
  *   Rejects past weeks (e.g. W46 < 47) even if they were left open in Backlog.
  * - Never falls back to older weeks.
  */
-export function findLatestActiveWeeklyTask(
+export function findAllActiveWeeklyTasks(
   projectTasks: any[],
   targetWeekNumber?: number,
   minExpectedWeekNumber?: number
-): any | null {
-  if (!projectTasks || projectTasks.length === 0) return null;
+): any[] {
+  if (!projectTasks || projectTasks.length === 0) return [];
 
   const parseTime = (t: any): number => {
     if (!t) return 0;
@@ -116,29 +116,19 @@ export function findLatestActiveWeeklyTask(
   };
 
   // 1. Strict Target Week Matching (when targetWeekNumber is explicitly provided):
-  // When targetWeekNumber is provided, ONLY match parent tasks for this exact week.
-  // Never fall back to older weeks (e.g. do not attach W47 tasks to W46).
   if (targetWeekNumber) {
     const targetWeekTasks = projectTasks.filter((pt: any) => {
       const weekNum = parseWeekNumber(pt.name);
       return weekNum === targetWeekNumber && !isClosed(pt);
     });
-
-    if (targetWeekTasks.length > 0) {
-      targetWeekTasks.sort((a: any, b: any) => parseTime(b) - parseTime(a));
-      return targetWeekTasks[0];
-    }
-
-    // Do NOT fall back to older weeks!
-    return null;
+    targetWeekTasks.sort((a: any, b: any) => parseTime(b) - parseTime(a));
+    return targetWeekTasks;
   }
 
   // 2. Dynamic Highest Week Detection (when NO targetWeekNumber is passed):
-  // Filter for weekly sprint tasks in the project
   const weeklyTasks = projectTasks.filter((pt: any) => parseWeekNumber(pt.name) > 0);
-  if (weeklyTasks.length === 0) return null;
+  if (weeklyTasks.length === 0) return [];
 
-  // Filter for the most recent year present in the project to avoid past years (e.g. 2024/2025 W52)
   const getTaskYear = (t: any): number => {
     const time = parseTime(t);
     if (time <= 0) return 0;
@@ -160,40 +150,34 @@ export function findLatestActiveWeeklyTask(
     });
   }
 
-  // Find the highest week number present in the candidate tasks (W_max)
   const maxWeekNum = candidateTasks.reduce((max: number, pt: any) => {
     const w = parseWeekNumber(pt.name);
     return w > max ? w : max;
   }, 0);
 
-  if (maxWeekNum === 0) return null;
+  if (maxWeekNum === 0) return [];
+  if (minExpectedWeekNumber && maxWeekNum < minExpectedWeekNumber) return [];
 
-  // STRICT SPRINT WEEK BOUNDARY:
-  // If minExpectedWeekNumber is provided (e.g. Week 47 for Nov 23),
-  // the highest week in Zoho MUST be at least minExpectedWeekNumber.
-  // If the highest week in Zoho is less than minExpectedWeekNumber (e.g. W46 < 47),
-  // it means the new sprint parent task has NOT been created yet.
-  // Even if W46 was left in Backlog/Open over the weekend, it is a PAST week and MUST be rejected!
-  if (minExpectedWeekNumber && maxWeekNum < minExpectedWeekNumber) {
-    return null;
-  }
-
-  // Find tasks matching the highest week number
-  const maxWeekTasks = candidateTasks.filter(
-    (pt: any) => parseWeekNumber(pt.name) === maxWeekNum
+  const openMaxWeekTasks = candidateTasks.filter(
+    (pt: any) => parseWeekNumber(pt.name) === maxWeekNum && !isClosed(pt)
   );
+  openMaxWeekTasks.sort((a: any, b: any) => parseTime(b) - parseTime(a));
+  return openMaxWeekTasks;
+}
 
-  // If the highest week has an open task, return the most recently created one
-  const openMaxWeekTasks = maxWeekTasks.filter((pt: any) => !isClosed(pt));
-  if (openMaxWeekTasks.length > 0) {
-    openMaxWeekTasks.sort((a: any, b: any) => parseTime(b) - parseTime(a));
-    return openMaxWeekTasks[0];
-  }
-
-  // Strict Zero-Fallback Policy:
-  // If the highest week in the project is CLOSED, it means the next week task
-  // has NOT been created yet. Return null and NEVER fall back to older/previous weeks!
-  return null;
+/**
+ * Finds the latest active weekly parent task (Level 1) for a project:
+ * - If targetWeekNumber is provided: STRICTLY finds parent tasks matching W{targetWeekNumber}.
+ * - If minExpectedWeekNumber is provided: Ensures highest week is at least minExpectedWeekNumber.
+ * - Never falls back to older weeks.
+ */
+export function findLatestActiveWeeklyTask(
+  projectTasks: any[],
+  targetWeekNumber?: number,
+  minExpectedWeekNumber?: number
+): any | null {
+  const all = findAllActiveWeeklyTasks(projectTasks, targetWeekNumber, minExpectedWeekNumber);
+  return all.length > 0 ? all[0] : null;
 }
 
 /**
@@ -424,117 +408,141 @@ export async function scaffoldProjectWeeklySprintHierarchy(
   portalId: string,
   projectId: string,
   targetDate: string,
-  options?: { dryRun?: boolean }
+  options?: { dryRun?: boolean; parentTaskIds?: string[] }
 ): Promise<ProjectHierarchyContext> {
   const dryRun = options?.dryRun ?? false;
   const projectTasks = await fetchZohoProjectTasks(token, portalId, projectId);
   const minExpectedWeek = getCreoleSprintWeekNumber(targetDate);
-  const weeklyMain = findLatestActiveWeeklyTask(projectTasks, undefined, minExpectedWeek);
+  let allWeeklyMains = findAllActiveWeeklyTasks(projectTasks, undefined, minExpectedWeek);
 
-  if (!weeklyMain) {
+  if (options?.parentTaskIds && options.parentTaskIds.length > 0) {
+    const allowed = new Set(options.parentTaskIds.map(String));
+    allWeeklyMains = allWeeklyMains.filter((t) => allowed.has(String(t.id_string || t.id)));
+  }
+
+  if (!allWeeklyMains || allWeeklyMains.length === 0) {
     return { userBuckets: [] };
   }
 
-  const mainTaskId = String(weeklyMain.id_string || weeklyMain.id);
+  const primaryWeeklyMain = allWeeklyMains[0];
+  const mainTaskId = String(primaryWeeklyMain.id_string || primaryWeeklyMain.id);
   const adminId = String(
-    weeklyMain.details?.owners?.[0]?.id ||
-    weeklyMain.created_person?.id ||
-    weeklyMain.owner_id ||
-    weeklyMain.created_by ||
-    weeklyMain.person_responsible ||
+    primaryWeeklyMain.details?.owners?.[0]?.id ||
+    primaryWeeklyMain.created_person?.id ||
+    primaryWeeklyMain.owner_id ||
+    primaryWeeklyMain.created_by ||
+    primaryWeeklyMain.person_responsible ||
     process.env.ZOHO_DEFAULT_ADMIN_USER_ID ||
     ''
   );
 
-  const parentWeekMatch = String(weeklyMain.name || '').match(/\bW(?:eek)?\s*-?\s*(\d+)\b/i);
-  const activeWeekNumber = parentWeekMatch ? parseInt(parentWeekMatch[1], 10) : getISOWeekNumber(targetDate);
-  const placeholderTaskName = `Week ${activeWeekNumber} - Placeholder Task`;
+  let primaryPlaceholderTaskId: string | undefined = undefined;
+  const allUserBuckets: Array<{ id: string; id_string: string; name: string }> = [];
 
-  // Level 2: Fetch subtasks under Level 1 Weekly Main Task to find or create Placeholder Task
-  const l1Subtasks = await fetchZohoTaskSubtasks(token, portalId, projectId, mainTaskId);
+  // Scaffolds ALL active weekly parent tasks for the current week in this project
+  for (const weeklyMain of allWeeklyMains) {
+    const currentMainTaskId = String(weeklyMain.id_string || weeklyMain.id);
+    const parentWeekMatch = String(weeklyMain.name || '').match(/\bW(?:eek)?\s*-?\s*(\d+)\b/i);
+    const activeWeekNumber = parentWeekMatch ? parseInt(parentWeekMatch[1], 10) : getISOWeekNumber(targetDate);
+    const placeholderTaskName = `Week ${activeWeekNumber} - Placeholder Task`;
 
-  // Safety net: Also cross-reference projectTasks to capture any subtask whose parent is mainTaskId
-  if (projectTasks && projectTasks.length > 0) {
-    const existingIds = new Set(l1Subtasks.map((st) => String(st.id_string || st.id)));
-    for (const pt of projectTasks) {
-      const parentId = String(pt.parent_id || pt.parent_task_id || pt.parent_task?.id || '');
-      const ptId = String(pt.id_string || pt.id || '');
-      if (parentId === mainTaskId && ptId && !existingIds.has(ptId)) {
-        l1Subtasks.push({
-          id: ptId,
-          id_string: ptId,
-          name: String(pt.name || '').trim(),
-        });
-        existingIds.add(ptId);
+    // Level 2: Fetch subtasks under this Level 1 Weekly Main Task to find or create Placeholder Task
+    const l1Subtasks = await fetchZohoTaskSubtasks(token, portalId, projectId, currentMainTaskId);
+
+    // Safety net: Also cross-reference projectTasks to capture any subtask whose parent is currentMainTaskId
+    if (projectTasks && projectTasks.length > 0) {
+      const existingIds = new Set(l1Subtasks.map((st) => String(st.id_string || st.id)));
+      for (const pt of projectTasks) {
+        const parentId = String(pt.parent_id || pt.parent_task_id || pt.parent_task?.id || '');
+        const ptId = String(pt.id_string || pt.id || '');
+        if (parentId === currentMainTaskId && ptId && !existingIds.has(ptId)) {
+          l1Subtasks.push({
+            id: ptId,
+            id_string: ptId,
+            name: String(pt.name || '').trim(),
+          });
+          existingIds.add(ptId);
+        }
       }
     }
-  }
 
-  let placeholder = l1Subtasks.find((st: any) => isPlaceholderTaskName(st.name));
-  let placeholderTaskId = placeholder ? String(placeholder.id_string || placeholder.id) : undefined;
+    let placeholder = l1Subtasks.find((st: any) => isPlaceholderTaskName(st.name));
+    let placeholderTaskId = placeholder ? String(placeholder.id_string || placeholder.id) : undefined;
 
-  if (!placeholderTaskId && !dryRun) {
-    // Create Level 2 Placeholder Task directly under Level 1 Main Task (same tier/priority as developer subtask buckets, strictly Unassigned)
-    const placeholderRes = await createZohoTask(token, portalId, projectId, {
-      name: placeholderTaskName,
-      parent_id: mainTaskId,
-      unassigned: true,
-    });
-    if (placeholderRes.success && placeholderRes.taskId) {
-      placeholderTaskId = placeholderRes.taskId;
-      l1Subtasks.push({
-        id: placeholderRes.taskId,
-        id_string: placeholderRes.taskId,
+    if (!placeholderTaskId && !dryRun) {
+      // Create Level 2 Placeholder Task directly under Level 1 Main Task (same tier/priority as developer subtask buckets, strictly Unassigned)
+      const placeholderRes = await createZohoTask(token, portalId, projectId, {
         name: placeholderTaskName,
-      });
-    }
-  }
-
-  // Pre-create subtasks for ALL users mentioned in parent title directly under mainTaskId (along with Placeholder)
-  const parsedUsers = parseAllUserBucketsFromTitle(String(weeklyMain.name || ''));
-  for (const u of parsedUsers) {
-    const exists = l1Subtasks.some((st: any) => {
-      const clean = st.name.trim().toLowerCase();
-      const uName = u.name.trim().toLowerCase();
-      return (
-        clean.startsWith(uName + ' ') ||
-        clean.startsWith(uName + ':') ||
-        clean === uName ||
-        (uName.includes('shadow') && clean.includes('shadow'))
-      );
-    });
-
-    if (!exists && !dryRun) {
-      const userBucketRes = await createZohoTask(token, portalId, projectId, {
-        name: `${u.name} ${u.hours}`,
-        parent_id: mainTaskId, // Direct subtask of Level 1 parent, sibling to placeholder!
+        parent_id: currentMainTaskId,
         unassigned: true,
       });
-      if (userBucketRes.success && userBucketRes.taskId) {
+      if (placeholderRes.success && placeholderRes.taskId) {
+        placeholderTaskId = placeholderRes.taskId;
         l1Subtasks.push({
-          id: userBucketRes.taskId,
-          id_string: userBucketRes.taskId,
-          name: `${u.name} ${u.hours}`,
+          id: placeholderRes.taskId,
+          id_string: placeholderRes.taskId,
+          name: placeholderTaskName,
         });
       }
     }
-  }
 
-  // User buckets are the developer subtasks directly under mainTaskId (excluding placeholder)
-  const userBuckets = l1Subtasks.filter((st: any) => !isPlaceholderTaskName(st.name));
+    if (currentMainTaskId === mainTaskId) {
+      primaryPlaceholderTaskId = placeholderTaskId;
+    }
+
+    // Pre-create subtasks for ALL users mentioned in this parent title directly under currentMainTaskId (along with Placeholder)
+    const parsedUsers = parseAllUserBucketsFromTitle(String(weeklyMain.name || ''));
+    for (const u of parsedUsers) {
+      const exists = l1Subtasks.some((st: any) => {
+        const clean = st.name.trim().toLowerCase();
+        const uName = u.name.trim().toLowerCase();
+        return (
+          clean.startsWith(uName + ' ') ||
+          clean.startsWith(uName + ':') ||
+          clean === uName ||
+          (uName.includes('shadow') && clean.includes('shadow')) ||
+          (uName.includes('other') && clean.includes('other'))
+        );
+      });
+
+      if (!exists && !dryRun) {
+        const userBucketRes = await createZohoTask(token, portalId, projectId, {
+          name: `${u.name} ${u.hours}`,
+          parent_id: currentMainTaskId, // Direct subtask of Level 1 parent, sibling to placeholder!
+          unassigned: true,
+        });
+        if (userBucketRes.success && userBucketRes.taskId) {
+          l1Subtasks.push({
+            id: userBucketRes.taskId,
+            id_string: userBucketRes.taskId,
+            name: `${u.name} ${u.hours}`,
+          });
+        }
+      }
+    }
+
+    // User buckets are the developer subtasks directly under currentMainTaskId (excluding placeholder)
+    const currentBuckets = l1Subtasks.filter((st: any) => !isPlaceholderTaskName(st.name));
+    for (const b of currentBuckets) {
+      if (!allUserBuckets.some((existing) => (existing.id_string || existing.id) === (b.id_string || b.id))) {
+        allUserBuckets.push(b);
+      }
+    }
+  }
 
   return {
     mainTaskId,
-    mainTaskName: String(weeklyMain.name || ''),
+    mainTaskName: String(primaryWeeklyMain.name || ''),
     adminId,
-    placeholderTaskId,
-    userBuckets,
+    placeholderTaskId: primaryPlaceholderTaskId,
+    userBuckets: allUserBuckets,
   };
 }
 
 export interface PlannedTaskSyncOptions {
   dryRun?: boolean;
   projectIds?: string[];
+  parentTaskIds?: string[];
   scaffoldOnly?: boolean;
 }
 
@@ -663,7 +671,7 @@ export async function syncQueuedPlannedTasks(
           portalId,
           pId,
           targetDate,
-          { dryRun }
+          { dryRun, parentTaskIds: options?.parentTaskIds }
         );
         projectHierarchyCache[pId] = hierarchy;
         if (hierarchy.mainTaskId) {

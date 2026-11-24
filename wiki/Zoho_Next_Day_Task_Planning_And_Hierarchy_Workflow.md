@@ -115,7 +115,7 @@ graph TD
 The sync engine automatically detects the active sprint weekly parent task directly from Zoho Projects:
 1. **Dynamic Highest Week Detection**: Scans all weekly tasks matching `\bW(?:eek)?\s*-?\s*(\d+)\b` for the current calendar year. It finds the highest week number present ($W_{\max}$).
 2. **Open Status Verification**:
-   * **If $W_{\max}$ is OPEN** (e.g., `W47` is open): It is selected as the Level 1 parent task. Level 2 Placeholder and user buckets are created under it.
+   * **If $W_{\max}$ is OPEN** (e.g., `W47` is open): ALL open parent tasks matching $W_{\max}$ in the project (e.g. multiple W47 work streams) are scaffolded with their own Level 2 Placeholder task and title-defined subtask containers, guaranteeing zero parent tasks are left incomplete.
    * **If $W_{\max}$ is CLOSED** (e.g., `W46` is closed and `W47` is not created yet): The engine returns `null`.
 3. **Strict Zero-Fallback Policy**:
    * If the latest week in the project is closed, the system **never falls back** to older or previous weeks (e.g., it will never attach new tasks into `W46` or an older open `W45`).

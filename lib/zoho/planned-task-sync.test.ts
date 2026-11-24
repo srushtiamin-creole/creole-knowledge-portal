@@ -618,6 +618,55 @@ describe('Planned Task Sync Engine (Option B: Single Table & 4-Tier Hierarchy)',
       expect(createdTasks[0].parent_id).toBe('main-task-w47');
     });
 
+    it('scaffoldProjectWeeklySprintHierarchy scaffolds placeholder and subtasks for ALL open weekly parent tasks in the same project', async () => {
+      // Two open W47 parent tasks in the same project (like BTIS-T2394 and BTIS-T2395)
+      vi.spyOn(client, 'fetchZohoProjectTasks').mockResolvedValue([
+        {
+          id: 'task-2395',
+          id_string: 'task-2395',
+          name: 'W47 - sample others zoho automation - 6 hours (Others 6)',
+          created_time: '2026-11-24 11:00:00',
+        },
+        {
+          id: 'task-2394',
+          id_string: 'task-2394',
+          name: 'W47 - Zoho test automation - 8 hours (Srushti/Priya 6)',
+          created_time: '2026-11-24 10:00:00',
+        },
+      ]);
+
+      vi.spyOn(client, 'fetchZohoTaskSubtasks').mockImplementation(async () => []);
+
+      const createdTasks: client.CreateZohoTaskPayload[] = [];
+      vi.spyOn(client, 'createZohoTask').mockImplementation(async (_token, _portal, _proj, payload) => {
+        createdTasks.push(payload);
+        return {
+          success: true,
+          taskId: `created-sub-${createdTasks.length}`,
+        };
+      });
+
+      const hierarchy = await scaffoldProjectWeeklySprintHierarchy(
+        'mock-token',
+        'creolestudios',
+        'proj-btis',
+        '2026-11-23'
+      );
+
+      // Verify that both parent tasks were scaffolded:
+      // Under task-2395: Placeholder + Others 6
+      // Under task-2394: Placeholder + Srushti/Priya 6
+      expect(createdTasks.length).toBe(4);
+      expect(createdTasks).toContainEqual(expect.objectContaining({ name: 'Week 47 - Placeholder Task', parent_id: 'task-2395' }));
+      expect(createdTasks).toContainEqual(expect.objectContaining({ name: 'Others 6', parent_id: 'task-2395' }));
+      expect(createdTasks).toContainEqual(expect.objectContaining({ name: 'Week 47 - Placeholder Task', parent_id: 'task-2394' }));
+      expect(createdTasks).toContainEqual(expect.objectContaining({ name: 'Srushti/Priya 6', parent_id: 'task-2394' }));
+
+      // User buckets from both parents are available in hierarchy
+      expect(hierarchy.userBuckets.some((b) => b.name === 'Others 6')).toBe(true);
+      expect(hierarchy.userBuckets.some((b) => b.name === 'Srushti/Priya 6')).toBe(true);
+    });
+
     it('automatically discovers active projects from Zoho portal and scaffolds them during daily cron even when 0 user tasks exist', async () => {
       vi.spyOn(client, 'getZohoAccessToken').mockResolvedValue('mock-token');
       vi.spyOn(client, 'fetchZohoPortalProjects').mockResolvedValue([
