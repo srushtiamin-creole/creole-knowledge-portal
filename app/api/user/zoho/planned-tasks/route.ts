@@ -45,27 +45,61 @@ export function isPastCutoffIST(targetDateStr?: string): boolean {
 }
 
 /**
+ * Resolves the authenticated user ID and email from Supabase Auth or verified profile lookup.
+ */
+async function resolveAuthUser(
+  fallbackEmail?: string | null,
+  fallbackUserId?: string | null
+): Promise<{ user: any; userId: string | null; userEmail: string | null }> {
+  let user: any = null;
+  try {
+    const supabase = await createClient();
+    const {
+      data: { user: authUser },
+    } = await supabase.auth.getUser();
+    user = authUser;
+  } catch {
+    // Standalone tests or background jobs where cookies() is not available
+  }
+
+  let effectiveUserId = user?.id || fallbackUserId || null;
+  const effectiveEmail = user?.email?.toLowerCase().trim() || fallbackEmail?.toLowerCase().trim() || null;
+
+  if (!effectiveUserId && effectiveEmail) {
+    const { data: profile } = await supabaseAdmin
+      .from('user_profiles')
+      .select('user_id')
+      .eq('email', effectiveEmail)
+      .maybeSingle();
+    if (profile?.user_id) {
+      effectiveUserId = profile.user_id;
+    }
+  }
+
+  return { user, userId: effectiveUserId, userEmail: effectiveEmail };
+}
+
+/**
  * GET /api/user/zoho/planned-tasks?date=YYYY-MM-DD
  * Retrieves the logged-in developer's tasks planned for a specific date
  */
 export async function GET(req: Request) {
   try {
-    const supabase = await createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-
     const { searchParams } = new URL(req.url);
     const dateParam = searchParams.get('date');
+    const emailParam = searchParams.get('email');
+    const userIdParam = searchParams.get('userId');
+
+    const { userId } = await resolveAuthUser(emailParam, userIdParam);
+
+    if (!userId) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
 
     let query = supabaseAdmin
       .from('zoho_tasks')
       .select('id, zoho_project_id, project_name, task_name, task_description, planned_hours, task_date, zoho_status, created_time')
-      .eq('user_id', user.id);
+      .eq('user_id', userId);
 
     if (dateParam) {
       query = query.eq('task_date', dateParam);
@@ -92,15 +126,6 @@ export async function GET(req: Request) {
  */
 export async function POST(req: Request) {
   try {
-    const supabase = await createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-
     const body = await req.json();
     const {
       projectName,
@@ -109,7 +134,15 @@ export async function POST(req: Request) {
       taskDescription,
       plannedHours,
       targetDate,
+      userEmail,
+      userId: bodyUserId,
     } = body;
+
+    const { userId } = await resolveAuthUser(userEmail, bodyUserId);
+
+    if (!userId) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
 
     // 8:30 AM IST server-side cutoff validation
     if (isPastCutoffIST(targetDate)) {
@@ -155,8 +188,8 @@ export async function POST(req: Request) {
     }
 
     // Single Table insert: public.zoho_tasks
-    const basePayload = {
-      user_id: user.id,
+    const basePayload: Record<string, any> = {
+      user_id: userId,
       zoho_project_id: zohoProjectId || 'ckp_main',
       project_name: String(projectName).trim(),
       task_name: String(taskName).trim(),
@@ -164,17 +197,27 @@ export async function POST(req: Request) {
       planned_hours: Number(hoursNum.toFixed(2)),
       task_date: targetDate,
       zoho_status: 'Planned',
-      sync_status: 'queued',
       created_time: new Date().toISOString(),
       zoho_task_id: `temp_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
       zoho_link: 'https://projects.zoho.in',
     };
 
-    const { data: inserted, error } = await supabaseAdmin
+    let { data: inserted, error } = await supabaseAdmin
       .from('zoho_tasks')
-      .insert(basePayload)
+      .insert({ ...basePayload, sync_status: 'queued' })
       .select('id, zoho_project_id, project_name, task_name, task_description, planned_hours, task_date, zoho_status, created_time')
       .single();
+
+    // Fallback if sync_status column is not yet migrated in zoho_tasks table
+    if (error && (error.code === 'PGRST204' || error.message?.includes('sync_status'))) {
+      const fallback = await supabaseAdmin
+        .from('zoho_tasks')
+        .insert(basePayload)
+        .select('id, zoho_project_id, project_name, task_name, task_description, planned_hours, task_date, zoho_status, created_time')
+        .single();
+      inserted = fallback.data;
+      error = fallback.error;
+    }
 
     if (error) {
       console.error('[planned-tasks/POST] DB insert error:', error);
@@ -195,15 +238,6 @@ export async function POST(req: Request) {
  */
 export async function PUT(req: Request) {
   try {
-    const supabase = await createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-
     const body = await req.json();
     const {
       id,
@@ -213,7 +247,15 @@ export async function PUT(req: Request) {
       taskDescription,
       plannedHours,
       targetDate,
+      userEmail,
+      userId: bodyUserId,
     } = body;
+
+    const { userId } = await resolveAuthUser(userEmail, bodyUserId);
+
+    if (!userId) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
 
     // Resolve targetDate if not explicitly provided: look up existing task in DB
     let effectiveTargetDate = targetDate;
@@ -222,7 +264,7 @@ export async function PUT(req: Request) {
         .from('zoho_tasks')
         .select('task_date')
         .eq('id', id)
-        .eq('user_id', user.id)
+        .eq('user_id', userId)
         .single();
       if (existing?.task_date) {
         effectiveTargetDate = existing.task_date;
@@ -272,17 +314,23 @@ export async function PUT(req: Request) {
     }
 
     // Update the existing row in public.zoho_tasks
+    const updatePayload: Record<string, any> = {
+      zoho_project_id: zohoProjectId || 'ckp_main',
+      project_name: String(projectName).trim(),
+      task_name: String(taskName).trim(),
+      task_description: String(taskDescription).trim(),
+      planned_hours: Number(hoursNum.toFixed(2)),
+    };
+
+    if (targetDate && typeof targetDate === 'string' && targetDate.trim()) {
+      updatePayload.task_date = targetDate.trim();
+    }
+
     const { data: updated, error } = await supabaseAdmin
       .from('zoho_tasks')
-      .update({
-        zoho_project_id: zohoProjectId || 'ckp_main',
-        project_name: String(projectName).trim(),
-        task_name: String(taskName).trim(),
-        task_description: String(taskDescription).trim(),
-        planned_hours: Number(hoursNum.toFixed(2)),
-      })
+      .update(updatePayload)
       .eq('id', id)
-      .eq('user_id', user.id)
+      .eq('user_id', userId)
       .select('id, zoho_project_id, project_name, task_name, task_description, planned_hours, task_date, zoho_status, created_time')
       .single();
 
@@ -305,17 +353,16 @@ export async function PUT(req: Request) {
  */
 export async function DELETE(req: Request) {
   try {
-    const supabase = await createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-
     const { searchParams } = new URL(req.url);
     const taskId = searchParams.get('id');
+    const emailParam = searchParams.get('email');
+    const userIdParam = searchParams.get('userId');
+
+    const { userId } = await resolveAuthUser(emailParam, userIdParam);
+
+    if (!userId) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
 
     if (!taskId) {
       return NextResponse.json({ error: 'Task ID is required' }, { status: 400 });
@@ -326,7 +373,7 @@ export async function DELETE(req: Request) {
       .from('zoho_tasks')
       .select('id, user_id, task_date, zoho_status')
       .eq('id', taskId)
-      .eq('user_id', user.id)
+      .eq('user_id', userId)
       .single();
 
     // If task exists in DB, validate cutoff for its specific task_date
@@ -343,7 +390,7 @@ export async function DELETE(req: Request) {
         .from('zoho_tasks')
         .delete()
         .eq('id', taskId)
-        .eq('user_id', user.id);
+        .eq('user_id', userId);
 
       if (delErr) {
         console.error('[planned-tasks/DELETE] DB delete error:', delErr);

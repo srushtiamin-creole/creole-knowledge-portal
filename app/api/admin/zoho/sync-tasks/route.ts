@@ -5,6 +5,8 @@ import { syncQueuedPlannedTasks } from '@/lib/zoho/planned-task-sync';
 import { formatUserName } from '@/lib/zoho/service';
 
 export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
 
 /**
  * Helper to verify that current requester is an active Admin
@@ -38,7 +40,7 @@ async function verifyAdminAuth() {
  * Returns the count of queued tasks currently awaiting parent task creation in Zoho Projects.
  * Optionally returns full task list when ?includeTasks=true.
  */
-export async function GET(req?: Request) {
+export async function GET(req?: any) {
   try {
     const auth = await verifyAdminAuth();
     if (!auth.authorized) {
@@ -57,19 +59,36 @@ export async function GET(req?: Request) {
       day: '2-digit',
     }).format(new Date());
 
-    const effectiveDate = dateParam || todayIST;
+    const selectColumns = 'id, user_id, project_name, task_name, task_description, planned_hours, task_date, zoho_status, zoho_task_id, zoho_link, created_time';
 
-    const selectColumns = 'id, user_id, project_name, task_name, task_description, planned_hours, task_date, sync_status, zoho_status, zoho_task_id, zoho_link, created_time';
-
-    const { data: rawTasks } = await supabaseAdmin
+    let tasksQuery: any = supabaseAdmin
       .from('zoho_tasks')
-      .select(selectColumns)
-      .eq('task_date', effectiveDate)
-      .order('created_time', { ascending: false })
-      .limit(100);
+      .select(selectColumns);
+
+    // If caller explicitly asked for a specific single date that is not "all", "queue", or today:
+    if (dateParam && dateParam !== 'all' && dateParam !== 'queue' && dateParam !== todayIST) {
+      tasksQuery = tasksQuery.eq('task_date', dateParam);
+    } else {
+      // Show today's tasks (25th), future planned tasks (26th), and any pending queued tasks from past/present
+      if (typeof tasksQuery.or === 'function') {
+        tasksQuery = tasksQuery.or(`task_date.gte.${todayIST},zoho_status.eq.Planned,zoho_task_id.is.null,zoho_task_id.like.temp_%`);
+      }
+    }
+
+    if (typeof tasksQuery.order === 'function') {
+      tasksQuery = tasksQuery.order('task_date', { ascending: true });
+    }
+    if (typeof tasksQuery.order === 'function') {
+      tasksQuery = tasksQuery.order('created_time', { ascending: true });
+    }
+    if (typeof tasksQuery.limit === 'function') {
+      tasksQuery = tasksQuery.limit(200);
+    }
+
+    const { data: rawTasks } = await tasksQuery;
 
     // Fetch user profiles & mappings & auth users to enrich tasks with developer names and emails
-    const userIds = Array.from(new Set((rawTasks || []).map((t: any) => t.user_id).filter(Boolean)));
+    const userIds = Array.from(new Set((rawTasks || []).map((t: any) => t.user_id).filter(Boolean))) as string[];
     
     const [profilesRes, mappingsRes] = await Promise.all([
       userIds.length > 0
@@ -80,8 +99,16 @@ export async function GET(req?: Request) {
         : Promise.resolve({ data: [] }),
     ]);
 
-    const profiles = (profilesRes as any)?.data || [];
-    const mappings = (mappingsRes as any)?.data || [];
+    const profiles = Array.isArray((profilesRes as any)?.data)
+      ? (profilesRes as any).data
+      : (profilesRes as any)?.data
+      ? [(profilesRes as any).data]
+      : [];
+    const mappings = Array.isArray((mappingsRes as any)?.data)
+      ? (mappingsRes as any).data
+      : (mappingsRes as any)?.data
+      ? [(mappingsRes as any).data]
+      : [];
 
     // Fallback: auth.admin.listUsers() if any user remains unresolved
     let authUsers: any[] = [];
@@ -127,14 +154,18 @@ export async function GET(req?: Request) {
 
     const finalQueuedCount = tasks.filter((t: any) => t.sync_status === 'queued').length;
 
+    const responseHeaders = {
+      'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+    };
+
     if (!includeTasks) {
-      return NextResponse.json({ queuedCount: finalQueuedCount });
+      return NextResponse.json({ queuedCount: finalQueuedCount }, { headers: responseHeaders });
     }
 
     return NextResponse.json({
       queuedCount: finalQueuedCount,
       tasks,
-    });
+    }, { headers: responseHeaders });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     return NextResponse.json({ error: message }, { status: 500 });
@@ -161,13 +192,15 @@ export async function POST(req: Request) {
       day: '2-digit',
     }).format(new Date());
 
-    let targetDate = todayIST;
+    const targetDates: string[] = [];
     let scaffoldOnly = false;
     let projectIds: string[] | undefined = undefined;
     try {
       const body = await req.json();
-      if (body?.targetDate || body?.taskDate) {
-        targetDate = body.targetDate || body.taskDate;
+      if (Array.isArray(body?.targetDates) && body.targetDates.length > 0) {
+        targetDates.push(...body.targetDates.filter((d: any) => typeof d === 'string' && d.trim()));
+      } else if (body?.targetDate || body?.taskDate) {
+        targetDates.push(body.targetDate || body.taskDate);
       }
       if (body?.scaffoldOnly) {
         scaffoldOnly = Boolean(body.scaffoldOnly);
@@ -176,28 +209,50 @@ export async function POST(req: Request) {
         projectIds = body.projectIds;
       }
     } catch {
-      // No JSON body provided, fallback to today's date
+      // No JSON body provided
     }
 
-    const syncResult = await syncQueuedPlannedTasks(targetDate, { scaffoldOnly, projectIds });
+    if (targetDates.length === 0) {
+      // Default strictly to today in IST so future scheduled tasks are not prematurely synced
+      targetDates.push(todayIST);
+    }
+
+    let totalSynced = 0;
+    let totalSkipped = 0;
+    let totalFailed = 0;
+    let totalQueuedCount = 0;
+    let totalScaffolded = 0;
+    let adminEmailSent = false;
+
+    for (const d of targetDates) {
+      const syncResult = await syncQueuedPlannedTasks(d, { scaffoldOnly, projectIds });
+      totalSynced += syncResult.syncedCount || 0;
+      totalSkipped += syncResult.skippedCount || 0;
+      totalFailed += syncResult.failedCount || 0;
+      totalQueuedCount += syncResult.totalQueued || 0;
+      totalScaffolded += syncResult.scaffoldedProjectsCount || 0;
+      if (syncResult.adminEmailSent) {
+        adminEmailSent = true;
+      }
+    }
 
     let message = 'No queued tasks found for synchronization.';
-    if (syncResult.syncedCount > 0) {
-      message = `Successfully synchronized ${syncResult.syncedCount} queued task(s) to Zoho Projects under the active week parent task.`;
-    } else if (syncResult.scaffoldedProjectsCount && syncResult.scaffoldedProjectsCount > 0) {
-      message = `Verified and scaffolded sprint hierarchy (Placeholder & User subtasks) for ${syncResult.scaffoldedProjectsCount} project(s) in Zoho Projects.`;
-    } else if (syncResult.skippedCount > 0) {
-      message = `Parent task not found in Zoho Projects for this week. ${syncResult.skippedCount} task(s) kept safely queued in CKP without fallback.`;
+    if (totalSynced > 0) {
+      message = `Successfully synchronized ${totalSynced} queued task(s) to Zoho Projects under the active week parent task.`;
+    } else if (totalScaffolded > 0) {
+      message = `Verified and scaffolded sprint hierarchy (Placeholder & User subtasks) for ${totalScaffolded} project(s) in Zoho Projects.`;
+    } else if (totalSkipped > 0) {
+      message = `Parent task not found in Zoho Projects for this week. ${totalSkipped} task(s) kept safely queued in CKP without fallback.`;
     }
 
     return NextResponse.json({
       success: true,
-      syncedCount: syncResult.syncedCount,
-      skippedCount: syncResult.skippedCount,
-      failedCount: syncResult.failedCount,
-      totalQueued: syncResult.totalQueued,
-      scaffoldedProjectsCount: syncResult.scaffoldedProjectsCount || 0,
-      adminEmailSent: syncResult.adminEmailSent,
+      syncedCount: totalSynced,
+      skippedCount: totalSkipped,
+      failedCount: totalFailed,
+      totalQueued: totalQueuedCount,
+      scaffoldedProjectsCount: totalScaffolded,
+      adminEmailSent,
       message,
     });
   } catch (err: unknown) {

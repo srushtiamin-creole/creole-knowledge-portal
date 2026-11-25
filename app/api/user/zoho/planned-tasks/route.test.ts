@@ -194,6 +194,56 @@ describe('/api/user/zoho/planned-tasks', () => {
       expect(json.task.task_name).toBe(VALID_TITLE);
     });
 
+    it('gracefully falls back when sync_status column is missing in schema (PGRST204)', async () => {
+      mockGetUser.mockResolvedValueOnce({ data: { user: { id: 'usr-123' } } });
+      const expectedTask = {
+        id: 'tsk-fallback-1',
+        task_name: VALID_TITLE,
+        task_description: VALID_DESCRIPTION,
+        planned_hours: 4.0,
+        task_date: '2026-11-17',
+        zoho_status: 'Planned',
+      };
+
+      let callCount = 0;
+      const customQb: any = {
+        select: vi.fn(() => customQb),
+        insert: vi.fn(() => customQb),
+        single: vi.fn(() => {
+          callCount++;
+          if (callCount === 1) {
+            return Promise.resolve({
+              data: null,
+              error: { code: 'PGRST204', message: "Could not find the 'sync_status' column of 'zoho_tasks'" },
+            });
+          }
+          return Promise.resolve({ data: expectedTask, error: null });
+        }),
+      };
+
+      const { supabaseAdmin } = await import('@/lib/supabase/admin');
+      (supabaseAdmin.from as any).mockReturnValueOnce(customQb).mockReturnValueOnce(customQb);
+
+      const req = new Request('http://localhost/api/user/zoho/planned-tasks', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          projectName: 'Creole Knowledge Portal',
+          zohoProjectId: 'proj-101',
+          taskName: VALID_TITLE,
+          taskDescription: VALID_DESCRIPTION,
+          plannedHours: 4.0,
+          targetDate: '2026-11-17',
+        }),
+      });
+
+      const res = await POST(req);
+      expect(res.status).toBe(201);
+      const json = await res.json();
+      expect(json.task.id).toBe('tsk-fallback-1');
+      expect(json.task.task_name).toBe(VALID_TITLE);
+    });
+
     it('accepts string durations like 15m, 1m, 1:30 and preserves 2-decimal precision', async () => {
       mockGetUser.mockResolvedValueOnce({ data: { user: { id: 'usr-123' } } });
       const expectedTask = {

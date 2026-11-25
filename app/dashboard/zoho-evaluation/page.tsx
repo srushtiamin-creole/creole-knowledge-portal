@@ -7,7 +7,6 @@ import {
   Calendar,
   ExternalLink,
   Sparkles,
-  ArrowLeft,
   CalendarPlus,
   Clock,
 } from 'lucide-react';
@@ -158,28 +157,8 @@ function MyZohoEvaluationContent() {
       footer={<LogoutButton variant="sidebar" />}
     >
       <div className="space-y-6">
-        {/* Navigation & Header with Sub-Tabs */}
+        {/* Navigation Sub-Tabs & Period Filter on the same line */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <Link
-              href="/dashboard"
-              className="p-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white transition-colors"
-            >
-              <ArrowLeft className="w-5 h-5" />
-            </Link>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-xl font-bold text-zinc-900 dark:text-white">
-                  Zoho
-                </h1>
-              </div>
-              <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                Plan next-day deliverables and inspect daily AI performance evaluations
-              </p>
-            </div>
-          </div>
-
-          {/* Sub-Tabs: Add Tomorrow Task vs See Evaluation */}
           <div className="inline-flex items-center p-1 rounded-xl bg-zinc-100 dark:bg-zinc-800/80 border border-zinc-200 dark:border-zinc-700/60 shadow-xs">
             <button
               type="button"
@@ -191,7 +170,7 @@ function MyZohoEvaluationContent() {
               }`}
             >
               <CalendarPlus className="w-4 h-4 text-[#34c4f2]" />
-              <span>Add Tomorrow Task</span>
+              <span>Add Tomorrow&apos;s Task</span>
             </button>
             <button
               type="button"
@@ -206,13 +185,25 @@ function MyZohoEvaluationContent() {
               <span>See Evaluation</span>
             </button>
           </div>
+
+          {/* Right side: Period Filter on the same line as the tabs (shown ONLY in See Evaluation tab) */}
+          {activeView === 'evaluation' && (
+            <div className="flex items-center gap-2 sm:gap-3">
+              <span className="text-xs font-semibold text-zinc-500">Period:</span>
+              <ZohoDateFilterPicker
+                value={dateSelection}
+                onChange={(newSel) => setDateSelection(newSel)}
+                loading={loading}
+              />
+            </div>
+          )}
         </div>
 
         {/* Tab 1: Next-Day Task Planner (Image 2) */}
         {activeView === 'planner' && (
           <ZohoNextDayPlanner
             userName={data?.name || profile?.current_role || user?.email?.split('@')[0] || 'Developer'}
-            userEmail={data?.email || user?.email || ''}
+            userEmail={data?.email || user?.email || (profile as any)?.email || ''}
           />
         )}
 
@@ -227,7 +218,7 @@ function MyZohoEvaluationContent() {
           </div>
         ) : data ? (
           <div className="space-y-6">
-            {/* Till-Date Summary Card (Prominently above tasks) */}
+            {/* User detail, task counts and score summary card (Till-Date Evaluation Report button removed on user dashboard) */}
             <ZohoTillDateSummary
               userName={data.name}
               userEmail={data.email}
@@ -237,24 +228,16 @@ function MyZohoEvaluationContent() {
               aiSubscriptions={data.aiSubscriptions}
               filterSummary={data.filterSummary}
               summary={data.tillDateSummary}
-              onOpenWeeklyReport={() => setShowWeeklyReport(true)}
-              weekLabel="TILL DATE (UP TO TODAY)"
             />
 
-            {/* Date Picker Filter Bar above user tasks - Matches image screenshot */}
-            <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-4 shadow-xs">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-zinc-500">Period:</span>
-                  <ZohoDateFilterPicker
-                    value={dateSelection}
-                    onChange={(newSel) => setDateSelection(newSel)}
-                  />
-                </div>
-                <span className="text-xs text-zinc-400">
-                  {totalTasksCount} task{totalTasksCount === 1 ? '' : 's'} in selected period
-                </span>
-              </div>
+            {/* Header for Task Activity in selected period */}
+            <div className="flex items-center justify-between px-1">
+              <h3 className="text-sm font-bold text-zinc-900 dark:text-white">
+                Daily Task Activity
+              </h3>
+              <span className="text-xs text-zinc-400 font-medium">
+                {totalTasksCount} task{totalTasksCount === 1 ? '' : 's'} in selected period
+              </span>
             </div>
 
             {/* Date-Wise Task Breakdown */}

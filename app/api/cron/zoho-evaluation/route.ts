@@ -53,10 +53,24 @@ async function handleCronExecution(req: Request) {
     const dryRun = dryRunParam === 'true' || dryRunParam === '1';
     const allowWeekendParam = searchParams.get('allowWeekend');
     const allowWeekend = allowWeekendParam === 'true' || allowWeekendParam === '1';
+    const targetUserEmail =
+      searchParams.get('targetUserEmail') ||
+      searchParams.get('userEmail') ||
+      searchParams.get('email') ||
+      undefined;
+    const skipSeniorCCParam = searchParams.get('skipSeniorCC');
+    const skipSeniorCC =
+      skipSeniorCCParam === 'true' ||
+      skipSeniorCCParam === '1' ||
+      (process.env.NODE_ENV === 'development' && targetUserEmail != null);
 
     let targetDate = dateParam;
+    if (targetDate === 'today') {
+      const ist = getISTDateParts();
+      targetDate = ist.dateStr;
+    }
     if (!targetDate) {
-      if (triggerParam === 'friday_10pm') {
+      if (triggerParam === 'friday_10pm' || targetUserEmail) {
         const ist = getISTDateParts();
         targetDate = ist.dateStr;
       } else {
@@ -80,6 +94,8 @@ async function handleCronExecution(req: Request) {
       dryRun,
       allowWeekend,
       skipNextDaySync: true,
+      targetUserEmail,
+      skipSeniorCC,
     });
 
     if (result.skipped) {

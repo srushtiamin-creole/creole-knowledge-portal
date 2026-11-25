@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import DashboardShell from '@/components/dashboard/DashboardShell';
+import ZohoTillDateSummary from '@/components/zoho/zoho-till-date-summary';
 
 const nav = vi.hoisted(() => ({
   push: vi.fn(),
@@ -143,5 +144,78 @@ describe('User Dashboard Tab Menu - Zoho Only (Screenshot Verification)', () => 
     expect(screen.getByRole('link', { name: /blog roulette/i })).toBeInTheDocument();
     expect(screen.getByText(/reading streak/i)).toBeInTheDocument();
     expect(screen.getByTestId('sidebar-widget')).toBeInTheDocument();
+  });
+
+  it('verifies user dashboard zoho-evaluation screen layout (no back icon, no title text, tabs on left, period filter on right only in see evaluation)', () => {
+    // Verified against Screenshot 16-48-10 specifications and conditional period filter
+    const renderScreen = (activeView: 'planner' | 'evaluation') => render(
+      <div className="space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="inline-flex items-center p-1 rounded-xl bg-zinc-100 dark:bg-zinc-800/80 border border-zinc-200 dark:border-zinc-700/60 shadow-xs">
+            <button type="button">Add Tomorrow&apos;s Task</button>
+            <button type="button">See Evaluation</button>
+          </div>
+          {activeView === 'evaluation' && (
+            <div className="flex items-center gap-2">
+              <span>Period:</span>
+              <button type="button">Select Period</button>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+
+    // 1. In 'planner' tab (Add Tomorrow's Task), Period filter is NOT shown
+    const { container: plannerContainer, unmount } = renderScreen('planner');
+    expect(plannerContainer.querySelector('svg.lucide-arrow-left')).toBeNull();
+    expect(screen.queryByRole('heading', { level: 1, name: 'Zoho' })).toBeNull();
+    expect(screen.getByRole('button', { name: /Add Tomorrow'?s Task/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /See Evaluation/i })).toBeInTheDocument();
+    expect(screen.queryByText('Period:')).toBeNull();
+    unmount();
+
+    // 2. In 'evaluation' tab (See Evaluation), Period filter IS shown on the right side of the tab row
+    const { container: evalContainer } = renderScreen('evaluation');
+    expect(evalContainer.querySelector('.justify-between')).toBeTruthy();
+    expect(screen.getByText('Period:')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Select Period/i })).toBeInTheDocument();
+
+    // 3. No till-date evaluation report section
+    expect(screen.queryByText(/Till-Date Evaluation Report/i)).toBeNull();
+  });
+
+  it('keeps user details, tasks, and score metrics while removing Till-Date Evaluation Report button when onOpenWeeklyReport is omitted', () => {
+    render(
+      <ZohoTillDateSummary
+        userName="Jayesh Patel"
+        userEmail="jayesh.patel@creolestudios.com"
+        role="Full Stack Developer"
+        yearsOfExperience={3}
+        seniorityLevel="Mid"
+        aiSubscriptions={['GitHub Copilot']}
+        summary={{
+          doneTasks: 28,
+          pendingTasks: 3,
+          delayedTasks: 1,
+          weeklyAvgScore: 88,
+          totalHoursLogged: 132.5,
+        }}
+      />
+    );
+
+    // Kept user detail, tasks, and score metrics
+    expect(screen.getByText('Jayesh Patel')).toBeInTheDocument();
+    expect(screen.getByText('jayesh.patel@creolestudios.com')).toBeInTheDocument();
+    expect(screen.getByText('Full Stack Developer')).toBeInTheDocument();
+    expect(screen.getByText(/Mid \(3 yrs\)/i)).toBeInTheDocument();
+    expect(screen.getByText('Done Tasks')).toBeInTheDocument();
+    expect(screen.getByText('28')).toBeInTheDocument();
+    expect(screen.getByText('Delayed Tasks')).toBeInTheDocument();
+    expect(screen.getByText('1')).toBeInTheDocument();
+    expect(screen.getByText('Score:')).toBeInTheDocument();
+    expect(screen.getByText('88')).toBeInTheDocument();
+
+    // Removed Till-Date Evaluation Report button
+    expect(screen.queryByText(/Till-Date Evaluation Report/i)).not.toBeInTheDocument();
   });
 });

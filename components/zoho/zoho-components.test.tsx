@@ -863,7 +863,7 @@ describe('Zoho Frontend Components', () => {
       });
     });
 
-    it('filters tasks by clicking Queued and Synced tabs and triggers sprint container setup', async () => {
+    it('displays only queued tasks in the review modal and excludes already-synced tasks', async () => {
       const mockFetch = vi.fn().mockImplementation(async (url: string, opts?: any) => {
         if (url.includes('/api/admin/zoho/sync-tasks') && opts?.method === 'POST') {
           return {
@@ -927,23 +927,78 @@ describe('Zoho Frontend Components', () => {
 
       await waitFor(() => {
         expect(screen.getByText('Queued Task 1')).toBeDefined();
-        expect(screen.getByText('Synced Task 2')).toBeDefined();
+        // Synced Task 2 is excluded from the queue list
+        expect(screen.queryByText('Synced Task 2')).toBeNull();
       });
 
-      // Click Queued tab -> only Queued Task 1 visible
-      fireEvent.click(screen.getByText('Queued (Waiting to Add)'));
-      expect(screen.getByText('Queued Task 1')).toBeDefined();
-      expect(screen.queryByText('Synced Task 2')).toBeNull();
+      expect(screen.getByText('1 Queued')).toBeDefined();
+    });
 
-      // Click Synced tab -> only Synced Task 2 visible
-      fireEvent.click(screen.getByText('Synced (Added to Zoho)'));
-      expect(screen.queryByText('Queued Task 1')).toBeNull();
-      expect(screen.getByText('Synced Task 2')).toBeDefined();
+    it('renders 25th task on top and 26th task directly below in chronological queue order', async () => {
+      const mockFetch = vi.fn().mockImplementation(async (url: string) => {
+        if (url.includes('/api/admin/zoho/sync-tasks')) {
+          return {
+            ok: true,
+            json: async () => ({
+              queuedCount: 2,
+              tasks: [
+                {
+                  id: 'task-today-25',
+                  user_id: 'user-1',
+                  user_name: 'Priya Patel',
+                  user_email: 'priya@creolestudios.com',
+                  task_name: 'Task on 25th Morning',
+                  task_description: 'Task description for 25th.',
+                  planned_hours: 3.0,
+                  task_date: '2026-11-25',
+                  sync_status: 'queued',
+                },
+                {
+                  id: 'task-tomorrow-26',
+                  user_id: 'user-1',
+                  user_name: 'Priya Patel',
+                  user_email: 'priya@creolestudios.com',
+                  task_name: 'Task on 26th Planned',
+                  task_description: 'Task description for 26th.',
+                  planned_hours: 4.0,
+                  task_date: '2026-11-26',
+                  sync_status: 'queued',
+                },
+              ],
+            }),
+          };
+        }
+        if (url.includes('/api/admin/zoho/users')) {
+          return {
+            ok: true,
+            json: async () => ({ users: mockUsers }),
+          };
+        }
+        return { ok: true, json: async () => ({}) };
+      });
+      global.fetch = mockFetch;
 
-      // Click All Tasks tab -> both visible again
-      fireEvent.click(screen.getByText('All Tasks'));
-      expect(screen.getByText('Queued Task 1')).toBeDefined();
-      expect(screen.getByText('Synced Task 2')).toBeDefined();
+      render(<ZohoEvaluationManager />);
+
+      await waitFor(() => {
+        expect(screen.getByText('Review & Sync Tasks')).toBeDefined();
+      });
+
+      fireEvent.click(screen.getByText('Review & Sync Tasks'));
+
+      await waitFor(() => {
+        expect(screen.getByText('Task on 25th Morning')).toBeDefined();
+        expect(screen.getByText('Task on 26th Planned')).toBeDefined();
+      });
+
+      // Verify date headings exist
+      expect(screen.getByText('(2026-11-25)')).toBeDefined();
+      expect(screen.getByText('(2026-11-26)')).toBeDefined();
+
+      // Verify DOM ordering: 2026-11-25 heading appears before 2026-11-26 heading
+      const heading25 = screen.getByText('(2026-11-25)');
+      const heading26 = screen.getByText('(2026-11-26)');
+      expect(heading25.compareDocumentPosition(heading26)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     });
 
     it('moves date filter and generate report inside user detail view and removes outer select user dropdown', async () => {

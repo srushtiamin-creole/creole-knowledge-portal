@@ -80,6 +80,45 @@ describe('Task Quality Validator', () => {
       expect(result.relevanceError).toBeDefined();
       expect(result.relevanceError).toContain('does not appear relevant');
     });
+
+    it('rejects purely generic titles that contain no technical domain deliverables', () => {
+      const purelyGenericTitles = [
+        'this is a task added for testing',
+        'create a new task for update',
+        'working on task items and testing',
+      ];
+      for (const title of purelyGenericTitles) {
+        const result = validateTaskQuality(title, validDescription);
+        expect(result.isValid).toBe(false);
+        expect(result.titleError).toBeDefined();
+        expect(result.titleError).toContain('too generic');
+      }
+    });
+
+    it('rejects descriptions containing random keyboard-mash gibberish characters', () => {
+      const gibberishDesc =
+        'dsdfsfdshjhffds jhjsdfhfd jhjfjfd jsdhjdsffdj hfudjfhfd jhjsdfhfjfd jhjdsfh jhsjdhj jjhffd jjgy hhys nhhs jhh jhshshs hye tghis is priiya check for tsk DES rip dsdfsfdshjhffds jhjsdfhfd jhjfjfd jsdhjdsffdj hfudjfhfd jhjsdfhfjfd jhjdsfh jhsjdhj jjhffd jjgy hhys nhhs jhh jhshshs hye tghis is priiya check for tsk DES rip hye tgus is priya and why my task is not added nuubwyw';
+      const result = validateTaskQuality(validTitle, gibberishDesc);
+      expect(result.isValid).toBe(false);
+      expect(result.descriptionError).toBeDefined();
+      expect(result.descriptionError).toContain('gibberish');
+    });
+
+    it('rejects creative non-work essays or nature descriptions that lack technical deliverables', () => {
+      const natureDesc =
+        'Today, nature feels calm and refreshing, with a gentle breeze flowing through the trees and birds chirping happily in the distance. The soft sunlight creates a beautiful atmosphere, while the greenery adds a sense of peace and positivity. The sky looks peaceful, and everything around feels fresh, reminding us to slow down, appreciate the little things, and enjoy the beauty of nature.';
+      const result = validateTaskQuality(validTitle, natureDesc);
+      expect(result.isValid).toBe(false);
+      expect(result.descriptionError).toBeDefined();
+      expect(result.descriptionError).toContain('lacks technical scope or engineering deliverables');
+    });
+
+    it('rejects time-filler titles like "this is a test task for today test."', () => {
+      const result = validateTaskQuality('this is a test task for today test.', validDescription);
+      expect(result.isValid).toBe(false);
+      expect(result.titleError).toBeDefined();
+      expect(result.titleError).toContain('too generic');
+    });
   });
 });
 

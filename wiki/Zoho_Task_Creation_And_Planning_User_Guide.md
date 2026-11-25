@@ -21,34 +21,23 @@ In the Creole Knowledge Portal, all Zoho planning and performance tracking is co
 Follow these steps during your workday before the daily cutoff:
 
 1. **Navigate to Zoho**: Click **Zoho** in the sidebar.
-2. **Open the Planner Tab**: Ensure the **Add Tomorrow Task** tab is active (indicated by the teal `CalendarPlus` icon).
-3. **Check the Target Day & Cutoff**:
-   * The top banner shows the target working day calculated in IST (e.g., *"Plan Tomorrow's Tasks — Thu, Nov 20, 2026"*).
-   * On Friday, Saturday, or Sunday, the banner automatically shifts to *"Plan Monday's Tasks"*.
-   * Check the countdown pill (e.g., *"4h 25m remaining until 8:30 AM cutoff"*).
-4. **Select Target Project**:
-   * Click the **Target Project** dropdown.
-   * Use the live search field to quickly filter and select from your actively assigned Zoho projects.
-5. **Enter Task Title**:
-   * Type a specific, deliverable-focused title (at least 8 characters).
-   * Example: `Implement OAuth2 authorization flow & token refresh route with unit tests`
-6. **Set Planned Time (00:00 Clock Format)**:
-   * Formatted strictly as **`00:00`** (HH:MM, maximum 2 digits on each side, e.g. `00`–`04` hours and `00`–`59` minutes).
-   * Enter any time from **`00:01` (1 min) up to `04:00` (4 hrs max per single task)**.
-   * Directly type clock times like `00:15`, `00:30`, `01:30`, `04:00` (or shorthand like `15m`, `1.5`, `4`, `4h` which auto-convert to `00:00`).
-   * Inputs exceeding 2 digits per side (like `01:4544` or `123:45`) are immediately clamped. Single digits auto-pad upon blur (e.g. `1:5` &rarr; `01:05`).
-   * Click or double-click to choose from standard presets (`00:15`, `00:30`, `00:45`, `01:00`, `01:30`, `02:00`, `03:00`, `04:00`).
-   * The live indicator displays the formatted duration badge (e.g. `00:15 hrs (0.25h)`, `01:30 hrs (1.5h)`).
-   * Single tasks cannot exceed **04:00 (4 hours)**. If entered above 4 hours, a validation error is shown and submission is disabled.
-7. **Write Detailed Task Description**:
-   * Detail implementation steps, components/modules touched, and verification acceptance criteria.
-   * **Word Count**: Must contain **at least 40 words**. The live counter badge (`X / 40 words`) turns emerald when met.
-   * **Smart Bullets**: Click the `•` button to insert structured bullet points. Pressing `Enter` automatically indents and continues the bullet list.
-8. **Verify Live Quality Checklist**:
-   * Ensure all green checkmarks appear under the form (Title valid, Description $\ge$ 40 words, Semantic keyword match, Hours within limit).
-9. **Save Task**:
-   * Click **"Save Planned Task"**.
-   * The task is instantly added to your **Queued Planned Tasks** list below the form.
+2. **Open the Planner Tab**: Ensure the **Add Tomorrow's Task** tab is active (indicated by the teal `CalendarPlus` icon).
+3. **Check the Planner**:
+   * The top banner shows the title **"Plan Next Day's Task"**.
+   * Note description: *"Tasks submitted here are automatically queued and created in Zoho Projects by 8:30AM."*
+4. **Row 1 — Projects & Hours**:
+   * **Projects**: Select your assigned project from the dropdown. Clean trigger button with searchable list inside the dropdown menu.
+   * **Hours**: Enter planned duration in `00:00` format (up to max 4 hours). Use the side up/down stepper icons to easily add or decrease by 1 hour (+1h / -1h, capped at 4h).
+5. **Row 2 — Task Title**:
+   * Enter a specific title with placeholder *"Describe your task title in 6-8 words"*.
+6. **Row 3 — Task Description**:
+   * Detail acceptance criteria and technical scope (minimum 40 words required).
+   * **Live Word Counter**: Displays `0/40 words minimum` initially and dynamically updates the word count as you type (turning emerald when $\ge$ 40 words).
+   * **Smart Bullets**: Click the `Bullet List (•)` button. Pressing `Enter` automatically continues with a new bullet point `• `.
+7. **Row 4 — Add Task & Mandatory Legend**:
+   * Click the **Add Task** button on the right (or **Update Task** when editing).
+   * Directly below the button (above the section divider line), note the clear indicator: `* Fields marked with an asterisk are mandatory`.
+   * Once saved, your task appears in the read-only planned task list below.
 
 ---
 
@@ -60,6 +49,8 @@ The portal enforces automated validation on every planned task. Tasks cannot be 
 * **Strict Submission Cutoff**: All tasks must be submitted before **8:30 AM IST**.
 * **Automatic Lockout**: At 8:30 AM IST, the form automatically locks with a lock badge. No tasks can be added, updated, or removed after 8:30 AM for the target day.
 * **Automated Sync at 8:45 AM**: The backend cron job ingests all queued planned tasks at 8:45 AM IST and synchronizes them directly into Zoho Projects under the 4-tier hierarchy.
+* **Multi-Date Admin Queue Visibility**: When developers submit next-day planned tasks (e.g. for the 26th), they appear immediately in the Admin Review Queue below today's tasks (e.g. 25th). Any remaining queued tasks for today (25th) remain visible above tomorrow's tasks.
+* **Real-Time Admin Reflection**: When a developer adds, updates (changes title/hours/description), or deletes a planned task before the cutoff, the Admin Queue updates immediately via live database events.
 * **Weekend Policy**: Tasks created on Friday or over the weekend target **Monday** and sync to Zoho Projects on Monday morning at 09:00 AM IST.
 
 ### B. Target Project Constraints
@@ -81,12 +72,13 @@ The portal enforces automated validation on every planned task. Tasks cannot be 
 ### E. Task Description Constraints
 * **Mandatory**: Cannot be empty.
 * **Word Count**: Must contain **at least 40 words** (standalone punctuation, numbers, and bullet symbols are excluded from the count).
+* **Anti-Gibberish & Keyboard-Mash Filter**: Blocks strings with no vowels, unnatural consonant clusters ($\ge$ 5 consecutive consonants), or excessive repeated characters.
 * **Technical Scope**: Must clearly outline:
   1. What feature, module, or fix is being built.
   2. Components, database tables, or APIs affected.
   3. Acceptance criteria and verification/testing steps.
 * **No Spam / Filler Content**: Word uniqueness must be at least 35% to prevent keyboard mashing or repeating the same words.
-* **Semantic Keyword Alignment**: Description must share core domain keywords with the task title to ensure scope relevance.
+* **Domain Keyword Alignment**: Description must share core non-generic technical domain keywords with the task title (generic action words like "task" or "test" are ignored for relevance matching).
 
 ---
 
@@ -97,8 +89,9 @@ You can update or delete planned tasks at any time **before the 8:30 AM IST cuto
 ### To Edit an Existing Task:
 1. Ensure you are on the **Add Tomorrow Task** tab before 8:30 AM.
 2. **Select the Task to Edit**:
-   * Click the **"Select a task to edit..."** dropdown at the top of the form and choose your task, OR
-   * Click the **Edit (Pencil)** icon on the task row in the queued list below.
+   * Click the **Edit (Pencil)** icon directly on the task row in the queued list below, OR
+   * Open the task detail card by clicking on the task row and click **"Edit Task"** in the modal footer, OR
+   * Use the **"Select a task to edit..."** dropdown at the top of the form.
 3. The form fields will populate with the task's project, title, hours, and description.
 4. An amber editing banner will appear indicating *"Editing Planned Task"*.
 5. Make your modifications while maintaining all validation rules ($\ge$ 40 words, valid hours).
@@ -139,3 +132,51 @@ When you want to inspect past task audits, timelog compliance, and AI evaluation
    * Click any task title to inspect the full evaluation breakdown.
    * Displays Planned vs Actual Clock Hours, Time Score, Work Justification Score, and authoritative feedback.
    * **Inline Deductions**: Deductions are shown directly alongside actionable guidance under *Key Areas to Improve & Work On* (e.g. `Calibrate Estimation (-1.5 pts): Task was completed early...`).
+
+---
+
+## 💾 7. Data Persistence, Offline Safety & Page Refresh Guarantee
+
+The task planner utilizes a multi-layered persistence strategy to ensure zero data loss during page reloads, browser restarts, or temporary network interruptions:
+
+1. **Dual Storage Architecture**:
+   * **Database Persistence (`public.zoho_tasks`)**: Every added or edited task is persisted directly into the database. If optional schema columns (e.g., `sync_status`) are not present in a local environment, the API automatically falls back to base column insertion with zero runtime disruption.
+   * **Client-Side Cache (`localStorage`)**: Tasks are mirrored across user-specific and fallback default keys (`ckp_planned_tasks_{dateStr}_{email}` and `ckp_planned_tasks_{dateStr}_default`).
+2. **Instant Refresh Hydration**:
+   * On initial page load or browser refresh (F5), the component immediately reads from `localStorage` using `getLocalTasksForDate()`, eliminating any empty-state flash before asynchronous auth tokens or server payloads resolve.
+3. **Safe Server Merge**:
+   * When `/api/user/zoho/planned-tasks` responds with server-persisted records, any locally queued or unsaved tasks (temporary `task_...` IDs) are safely preserved and merged, preventing empty server responses from overwriting pending local entries.
+
+---
+
+## 📋 8. Admin Portal Queue & Real-Time Synchronization
+
+For Administrators and Project Managers reviewing planned tasks prior to morning synchronization:
+
+1. **Strict Queue-Only Review Modal**:
+   * The Admin Review Modal (`ZohoPlannedTasksModal`) strictly presents only **queued deliverables** waiting to be added to Zoho Projects.
+   * Synced tasks are filtered out of the modal view so administrators can focus exclusively on items pending sync.
+2. **Chronological Multi-Day Queue**:
+   * Today's tasks (e.g., 25th) are listed at the top.
+   * Tomorrow's and future planned tasks (e.g., 26th) added by developers appear directly below grouped by date.
+3. **Instant Live Updates**:
+   * The Admin Review Modal connects directly to Supabase Realtime (`postgres_changes` on `public.zoho_tasks`).
+   * When a developer adds, edits, or deletes a planned task from the User Dashboard, the change is reflected in the Admin modal immediately in real time.
+4. **Zoho Task Creation & Database State Transition**:
+   * When a task is synchronized (via 8:45 AM cron or admin modal trigger):
+     - **Task Title**: `${task.task_name} [${durationLabel}]` (e.g. `Implement OAuth Flow [4.0 hrs]`)
+     - **Task Description**: Complete technical scope and acceptance criteria (`task.task_description`)
+     - **Task Hours**: Working duration in `HH:MM` format (`duration: '04:00'`, `work: '04:00'`, `owner_work: [{ user_id, working_hours: '04:00' }]`)
+     - **Assigned Developer**: Assigned via `person_responsible: zohoUserId`
+     - **Parent Container**: Nested under Level 3 user subtask container (`parent_id: workTaskParentId`)
+   * **Transactional Database Update**: Only after Zoho Projects API responds with `createRes.success && createRes.taskId` does the engine update `public.zoho_tasks`:
+     - `zoho_task_id` is updated from temporary `temp_*` to permanent Zoho ID
+     - `zoho_link` is set to direct Zoho Projects task URL
+     - `zoho_status` is updated to `'Open'`
+     - `sync_status` is updated to `'synced'`
+   * **Queue Removal Guarantee**: Tasks are removed from the queue list if and only if the Zoho task creation succeeds and the database is updated. If creation fails, the task remains in the queue with `sync_status = 'failed'` for retry.
+5. **Date-Specific Day-by-Day Synchronization (Option 1)**:
+   * When the morning 8:45 AM cron runs on Nov 26, it **strictly processes only Nov 26 tasks** (`task_date = '2026-11-26'`).
+   * Future planned tasks (e.g., Nov 27) remain safely in the CKP queue so developers can freely edit, re-estimate, or delete tasks until their scheduled day's 8:30 AM cutoff.
+   * In the Admin Review Modal, each target date group displays its own date-specific sync button, and the default sync action prioritizes today's pending deliverables.
+

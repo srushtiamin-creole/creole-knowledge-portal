@@ -29,6 +29,7 @@ function createMockQuery(data: any = []) {
     select: vi.fn().mockImplementation(() => query),
     eq: vi.fn().mockImplementation(() => query),
     in: vi.fn().mockImplementation(() => query),
+    or: vi.fn().mockImplementation(() => query),
     order: vi.fn().mockImplementation(() => query),
     limit: vi.fn().mockImplementation(() => Promise.resolve({ data, error: null })),
     single: vi.fn().mockResolvedValue({ data, error: null }),
@@ -199,5 +200,91 @@ describe('Admin Zoho Sync-Tasks API (/api/admin/zoho/sync-tasks)', () => {
     expect(body.success).toBe(true);
     expect(body.skippedCount).toBe(3);
     expect(body.message).toContain('Parent task not found in Zoho Projects');
+  });
+
+  it('supports multi-date sync across multiple target dates on POST', async () => {
+    mockGetUser.mockResolvedValueOnce({ data: { user: { id: 'admin-1' } } });
+    mockFrom.mockImplementation((table: string) => {
+      if (table === 'user_profiles') {
+        return createMockQuery({ role: 'admin' });
+      }
+      return createMockQuery([]);
+    });
+
+    mockSyncQueuedPlannedTasks
+      .mockResolvedValueOnce({
+        totalQueued: 2,
+        syncedCount: 2,
+        failedCount: 0,
+        skippedCount: 0,
+        adminEmailSent: true,
+        details: [],
+      })
+      .mockResolvedValueOnce({
+        totalQueued: 3,
+        syncedCount: 3,
+        failedCount: 0,
+        skippedCount: 0,
+        adminEmailSent: false,
+        details: [],
+      });
+
+    const req = new Request('http://localhost/api/admin/zoho/sync-tasks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetDates: ['2026-11-25', '2026-11-26'] }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.success).toBe(true);
+    expect(body.syncedCount).toBe(5);
+    expect(body.totalQueued).toBe(5);
+    expect(mockSyncQueuedPlannedTasks).toHaveBeenCalledWith('2026-11-25', expect.any(Object));
+    expect(mockSyncQueuedPlannedTasks).toHaveBeenCalledWith('2026-11-26', expect.any(Object));
+  });
+
+  it('returns both today and tomorrow tasks with date ordering on GET when includeTasks is true', async () => {
+    mockGetUser.mockResolvedValueOnce({ data: { user: { id: 'admin-1' } } });
+    mockFrom.mockImplementation((table: string) => {
+      if (table === 'user_profiles') {
+        const query = createMockQuery([{ user_id: 'user-1', name: 'John Doe', email: 'john@example.com' }]);
+        query.single = vi.fn().mockResolvedValue({ data: { role: 'admin' }, error: null });
+        return query;
+      }
+      if (table === 'zoho_tasks') {
+        return createMockQuery([
+          {
+            id: 'task-today',
+            user_id: 'user-1',
+            task_name: 'Fix 25th task',
+            task_date: '2026-11-25',
+            planned_hours: 2,
+            zoho_task_id: null,
+            sync_status: 'queued',
+          },
+          {
+            id: 'task-tomorrow',
+            user_id: 'user-1',
+            task_name: 'Implement 26th feature',
+            task_date: '2026-11-26',
+            planned_hours: 4,
+            zoho_task_id: 'temp_456',
+            sync_status: 'queued',
+          },
+        ]);
+      }
+      return createMockQuery([]);
+    });
+
+    const req = new Request('http://localhost/api/admin/zoho/sync-tasks?includeTasks=true');
+    const res = await GET(req);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.queuedCount).toBe(2);
+    expect(body.tasks).toHaveLength(2);
+    expect(body.tasks[0].task_name).toBe('Fix 25th task');
+    expect(body.tasks[1].task_name).toBe('Implement 26th feature');
   });
 });

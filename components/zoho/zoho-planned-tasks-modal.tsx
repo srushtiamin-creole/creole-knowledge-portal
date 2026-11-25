@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { createClient } from '@/lib/supabase/client';
 import {
   X,
   RefreshCw,
@@ -46,6 +47,7 @@ interface DateTaskGroup {
   formattedDate: string;
   totalTasks: number;
   totalHours: number;
+  queuedCount: number;
   userGroups: UserTaskGroup[];
 }
 
@@ -85,7 +87,6 @@ export function ZohoPlannedTasksModal({
   const [queuedCount, setQueuedCount] = useState<number>(0);
   const [loading, setLoading] = useState<boolean>(true);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
-  const [activeTab, setActiveTab] = useState<'all' | 'queued' | 'synced'>('all');
   const [expandedTaskIds, setExpandedTaskIds] = useState<Set<string>>(new Set());
   const [syncFeedback, setSyncFeedback] = useState<{
     type: 'success' | 'error';
@@ -116,7 +117,10 @@ export function ZohoPlannedTasksModal({
   const fetchTasks = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/admin/zoho/sync-tasks?includeTasks=true&date=${effectiveDate}`);
+      const url = targetDate
+        ? `/api/admin/zoho/sync-tasks?includeTasks=true&date=${encodeURIComponent(targetDate)}`
+        : `/api/admin/zoho/sync-tasks?includeTasks=true`;
+      const res = await fetch(url, { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         setTasks(data.tasks || []);
@@ -127,22 +131,85 @@ export function ZohoPlannedTasksModal({
     } finally {
       setLoading(false);
     }
-  }, [effectiveDate]);
+  }, [targetDate]);
 
   useEffect(() => {
-    if (isOpen) {
-      void Promise.resolve().then(fetchTasks);
+    if (!isOpen) return;
+    let isMounted = true;
+    void fetchTasks();
+
+    let channel: any = null;
+    try {
+      const supabase = createClient();
+      channel = supabase
+        .channel('admin-planned-tasks-modal-live')
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'zoho_tasks' },
+          () => {
+            if (isMounted) void fetchTasks();
+          }
+        )
+        .subscribe();
+    } catch {
+      // Realtime subscription fallback
     }
+
+    const pollTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && !document.hidden && isMounted) {
+        void fetchTasks();
+      }
+    }, 4000);
+
+    const handleFocus = () => {
+      if (isMounted) void fetchTasks();
+    };
+    window.addEventListener('focus', handleFocus);
+
+    return () => {
+      isMounted = false;
+      clearInterval(pollTimer);
+      window.removeEventListener('focus', handleFocus);
+      if (channel) {
+        try {
+          const supabase = createClient();
+          void supabase.removeChannel(channel);
+        } catch {
+          // Ignore
+        }
+      }
+    };
   }, [isOpen, fetchTasks]);
 
-  const handleExecuteSync = async () => {
+  const isTaskSynced = (t: PlannedTaskItem) => Boolean(t.zoho_task_id && !t.zoho_task_id.startsWith('temp_'));
+
+  const syncedCount = tasks.filter(isTaskSynced).length;
+  const pendingCount = tasks.length - syncedCount;
+  const todayPendingCount = tasks.filter((t) => !isTaskSynced(t) && t.task_date === effectiveDate).length;
+  const upcomingPendingCount = tasks.filter((t) => !isTaskSynced(t) && t.task_date && t.task_date > effectiveDate).length;
+
+  const handleExecuteSync = async (specificDate?: string) => {
     setIsSyncing(true);
     setSyncFeedback(null);
     try {
+      const queuedDates = Array.from(
+        new Set(
+          tasks
+            .filter((t) => !isTaskSynced(t))
+            .map((t) => t.task_date)
+            .filter(Boolean)
+        )
+      );
+
+      // Option 1: Prioritize explicit specific date, or today (effectiveDate) if in queue, or first queued date
+      const dateToSync = specificDate || (queuedDates.includes(effectiveDate) ? effectiveDate : queuedDates[0] || effectiveDate);
+
       const res = await fetch('/api/admin/zoho/sync-tasks', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ targetDate: effectiveDate }),
+        body: JSON.stringify({
+          targetDates: [dateToSync],
+        }),
       });
       const data = await res.json();
 
@@ -152,14 +219,10 @@ export function ZohoPlannedTasksModal({
 
       setSyncFeedback({
         type: data.syncedCount > 0 ? 'success' : data.skippedCount > 0 ? 'error' : 'success',
-        message: data.message || 'Task synchronization finished.',
+        message: data.message || `Task synchronization for ${dateToSync} finished.`,
       });
 
       await fetchTasks();
-      // After sync, automatically switch to Synced tab to see the newly synced task for that day
-      if (data.syncedCount > 0) {
-        setActiveTab('synced');
-      }
 
       if (onSyncComplete) {
         onSyncComplete();
@@ -175,17 +238,8 @@ export function ZohoPlannedTasksModal({
     }
   };
 
-  const isTaskSynced = (t: PlannedTaskItem) => Boolean(t.zoho_task_id && !t.zoho_task_id.startsWith('temp_'));
-
-  const syncedCount = tasks.filter(isTaskSynced).length;
-  const pendingCount = tasks.length - syncedCount;
-
-  const displayedTasks = tasks.filter((task) => {
-    const isSynced = isTaskSynced(task);
-    if (activeTab === 'queued') return !isSynced;
-    if (activeTab === 'synced') return isSynced;
-    return true;
-  });
+  // Admin screen only shows queued tasks (tasks waiting to be added to Zoho)
+  const displayedTasks = tasks.filter((task) => !isTaskSynced(task));
 
   const groupedByDateAndUser = useMemo<DateTaskGroup[]>(() => {
     const dateMap = new Map<string, PlannedTaskItem[]>();
@@ -196,7 +250,8 @@ export function ZohoPlannedTasksModal({
       dateMap.set(d, list);
     }
 
-    const sortedDates = Array.from(dateMap.keys()).sort((a, b) => b.localeCompare(a));
+    // Sort ascending (chronological order) so today's date (25th) is on top, and tomorrow (26th) is below
+    const sortedDates = Array.from(dateMap.keys()).sort((a, b) => a.localeCompare(b));
 
     return sortedDates.map((date) => {
       const tasksOnDate = dateMap.get(date) || [];
@@ -228,11 +283,14 @@ export function ZohoPlannedTasksModal({
       const totalTasks = tasksOnDate.length;
       const totalHours = tasksOnDate.reduce((acc, curr) => acc + (Number(curr.planned_hours) || 0), 0);
 
+      const queuedCount = tasksOnDate.filter((t) => !isTaskSynced(t)).length;
+
       return {
         date,
         formattedDate: formatDateHeading(date),
         totalTasks,
         totalHours,
+        queuedCount,
         userGroups,
       };
     });
@@ -251,12 +309,12 @@ export function ZohoPlannedTasksModal({
               <h2 className="text-lg font-black text-zinc-900 dark:text-white tracking-tight">
                 Review Planned Tasks
               </h2>
-              <span className="text-xs px-2.5 py-0.5 rounded-full font-bold bg-[#34c4f2]/10 text-[#34c4f2] border border-[#34c4f2]/20">
-                {tasks.length} Total
+              <span className="text-xs px-2.5 py-0.5 rounded-full font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
+                {pendingCount} Queued
               </span>
             </div>
             <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
-              Inspect developer planned deliverables and verify which tasks are added vs queued before syncing to Zoho Projects
+              Inspect developer planned deliverables currently in queue waiting to be added to Zoho Projects
             </p>
           </div>
 
@@ -278,50 +336,6 @@ export function ZohoPlannedTasksModal({
               <X className="w-5 h-5" />
             </button>
           </div>
-        </div>
-
-        {/* Status Metric Filter Tabs */}
-        <div className="px-6 py-2.5 bg-zinc-50/70 dark:bg-zinc-950/40 border-b border-zinc-100 dark:border-zinc-800 flex flex-wrap items-center gap-2 text-xs font-semibold">
-          <button
-            type="button"
-            onClick={() => setActiveTab('all')}
-            className={`px-3 py-1.5 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 ${
-              activeTab === 'all'
-                ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-900 shadow-xs font-bold'
-                : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200/60 dark:hover:bg-zinc-800'
-            }`}
-          >
-            <span>All Tasks</span>
-            <span className="text-[11px] opacity-80">({tasks.length})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('queued')}
-            className={`px-3 py-1.5 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 ${
-              activeTab === 'queued'
-                ? 'bg-amber-500 text-zinc-950 font-bold shadow-xs'
-                : 'text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/40'
-            }`}
-          >
-            <span className="w-2 h-2 rounded-full bg-amber-500" />
-            <span>Queued (Waiting to Add)</span>
-            <span className="text-[11px] font-bold">({pendingCount})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('synced')}
-            className={`px-3 py-1.5 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 ${
-              activeTab === 'synced'
-                ? 'bg-emerald-500 text-white font-bold shadow-xs'
-                : 'text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40'
-            }`}
-          >
-            <span className="w-2 h-2 rounded-full bg-emerald-500" />
-            <span>Synced (Added to Zoho)</span>
-            <span className="text-[11px] font-bold">({syncedCount})</span>
-          </button>
         </div>
 
         {/* Feedback Banner */}
@@ -352,18 +366,10 @@ export function ZohoPlannedTasksModal({
           ) : displayedTasks.length === 0 ? (
             <div className="py-20 text-center space-y-2 border border-dashed border-zinc-200 dark:border-zinc-800 rounded-2xl">
               <p className="text-xs font-bold text-zinc-500">
-                {activeTab === 'queued'
-                  ? 'No queued tasks waiting to sync'
-                  : activeTab === 'synced'
-                  ? 'No synced tasks found'
-                  : 'No planned tasks found'}
+                No queued tasks waiting to sync
               </p>
               <p className="text-[11px] text-zinc-400">
-                {activeTab === 'queued'
-                  ? 'All submitted deliverables have already been synced to Zoho Projects.'
-                  : activeTab === 'synced'
-                  ? 'No deliverables have been synced to Zoho Projects yet for this period.'
-                  : 'Developers have not submitted any planned deliverables yet.'}
+                All planned deliverables have already been synchronized to Zoho Projects.
               </p>
             </div>
           ) : (
@@ -382,7 +388,29 @@ export function ZohoPlannedTasksModal({
                       <span className="text-[11px] font-semibold text-zinc-400">
                         ({dateGroup.date})
                       </span>
+                      {dateGroup.date === effectiveDate ? (
+                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                          Today
+                        </span>
+                      ) : dateGroup.date > effectiveDate ? (
+                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
+                          Tomorrow / Upcoming
+                        </span>
+                      ) : null}
                     </div>
+
+                    {dateGroup.queuedCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => handleExecuteSync(dateGroup.date)}
+                        disabled={isSyncing}
+                        className="px-2.5 py-1 rounded-lg bg-[#34c4f2]/10 hover:bg-[#34c4f2]/20 text-[#34c4f2] text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                        title={`Sync ${dateGroup.formattedDate} tasks to Zoho`}
+                      >
+                        <Send className="w-3 h-3" />
+                        <span>Sync {dateGroup.date === effectiveDate ? "Today's" : dateGroup.formattedDate} ({dateGroup.queuedCount})</span>
+                      </button>
+                    )}
                   </div>
 
                   {/* Users under this Target Date */}
@@ -535,8 +563,10 @@ export function ZohoPlannedTasksModal({
         {/* Footer with Sync Action */}
         <div className="p-6 border-t border-zinc-100 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-950/50 flex flex-col sm:flex-row items-center justify-between gap-4 shrink-0">
           <div className="text-xs text-zinc-500 dark:text-zinc-400 text-center sm:text-left">
-            {pendingCount > 0 ? (
-              <span><strong>{pendingCount}</strong> queued task(s) waiting to be added under current sprint week.</span>
+            {todayPendingCount > 0 ? (
+              <span><strong>{todayPendingCount}</strong> queued task(s) for Today ready to be added under current sprint week.</span>
+            ) : upcomingPendingCount > 0 ? (
+              <span>Today&apos;s queue is clear. <strong>{upcomingPendingCount}</strong> task(s) queued for upcoming date(s).</span>
             ) : (
               <span>All planned tasks are already synchronized to Zoho Projects.</span>
             )}
@@ -553,7 +583,7 @@ export function ZohoPlannedTasksModal({
 
             <button
               type="button"
-              onClick={handleExecuteSync}
+              onClick={() => handleExecuteSync()}
               disabled={isSyncing || pendingCount === 0}
               className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-[#34c4f2] hover:bg-[#2cb2dc] text-zinc-950 text-xs font-black flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer active:scale-95 disabled:opacity-50 disabled:pointer-events-none"
             >

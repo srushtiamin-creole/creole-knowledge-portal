@@ -28,6 +28,7 @@ import ZohoWeeklyEvaluationModal from './zoho-weekly-evaluation-modal';
 import ZohoReportModal from './zoho-report-modal';
 import { ZohoEvaluationCriteriaModal } from './zoho-evaluation-criteria-modal';
 import { ZohoPlannedTasksModal } from './zoho-planned-tasks-modal';
+import { createClient } from '@/lib/supabase/client';
 import {
   ZohoUserSummary,
   ZohoTaskItem,
@@ -138,37 +139,7 @@ export default function ZohoEvaluationManager() {
 
   const fetchQueuedTasksCount = useCallback(async () => {
     try {
-      // Determine target date: single-day view date or target working day in IST
-      let targetDate = '';
-      if (dateSelection.type === 'day' && dateSelection.startDate) {
-        targetDate = dateSelection.startDate;
-      } else {
-        const now = new Date();
-        const utc = now.getTime() + now.getTimezoneOffset() * 60000;
-        const istOffset = 5.5 * 3600000;
-        const istNow = new Date(utc + istOffset);
-        const dayOfWeek = istNow.getDay();
-        const hours = istNow.getHours();
-        const minutes = istNow.getMinutes();
-        const isBeforeCutoff = hours < 8 || (hours === 8 && minutes < 30);
-        let daysToAdd = 1;
-        if (dayOfWeek >= 1 && dayOfWeek <= 5 && isBeforeCutoff) {
-          daysToAdd = 0;
-        } else if (dayOfWeek === 5) {
-          daysToAdd = 3;
-        } else if (dayOfWeek === 6) {
-          daysToAdd = 2;
-        } else if (dayOfWeek === 0) {
-          daysToAdd = 1;
-        }
-        const targetObj = new Date(istNow.getTime() + daysToAdd * 86400000);
-        const yyyy = targetObj.getFullYear();
-        const mm = String(targetObj.getMonth() + 1).padStart(2, '0');
-        const dd = String(targetObj.getDate()).padStart(2, '0');
-        targetDate = `${yyyy}-${mm}-${dd}`;
-      }
-
-      const res = await fetch(`/api/admin/zoho/sync-tasks?date=${encodeURIComponent(targetDate)}`);
+      const res = await fetch('/api/admin/zoho/sync-tasks', { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         setQueuedTasksCount(typeof data.queuedCount === 'number' ? data.queuedCount : 0);
@@ -176,42 +147,54 @@ export default function ZohoEvaluationManager() {
     } catch {
       // Best effort
     }
-  }, [dateSelection]);
-
-  const handleSyncQueuedTasks = async () => {
-    setIsSyncingTasks(true);
-    setEmailNotification(null);
-    try {
-      const res = await fetch('/api/admin/zoho/sync-tasks', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Failed to sync tasks');
-      }
-
-      setEmailNotification({
-        type: data.syncedCount > 0 ? 'success' : data.skippedCount > 0 ? 'error' : 'success',
-        message: data.message || 'Task sync completed.',
-      });
-
-      await fetchUsers();
-      await fetchQueuedTasksCount();
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setEmailNotification({
-        type: 'error',
-        message: msg,
-      });
-    } finally {
-      setIsSyncingTasks(false);
-    }
-  };
+  }, []);
 
   useEffect(() => {
     void Promise.resolve().then(fetchUsers);
     void Promise.resolve().then(fetchQueuedTasksCount);
+
+    let isMounted = true;
+    let channel: any = null;
+    try {
+      const supabase = createClient();
+      channel = supabase
+        .channel('admin-zoho-eval-manager-live')
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'zoho_tasks' },
+          () => {
+            if (isMounted) void fetchQueuedTasksCount();
+          }
+        )
+        .subscribe();
+    } catch {
+      // Realtime fallback
+    }
+
+    const pollTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && !document.hidden && isMounted) {
+        void fetchQueuedTasksCount();
+      }
+    }, 5000);
+
+    const handleFocus = () => {
+      if (isMounted) void fetchQueuedTasksCount();
+    };
+    window.addEventListener('focus', handleFocus);
+
+    return () => {
+      isMounted = false;
+      clearInterval(pollTimer);
+      window.removeEventListener('focus', handleFocus);
+      if (channel) {
+        try {
+          const supabase = createClient();
+          void supabase.removeChannel(channel);
+        } catch {
+          // Ignore
+        }
+      }
+    };
   }, [fetchUsers, fetchQueuedTasksCount]);
 
   // Exclude admin users
@@ -766,7 +749,6 @@ export default function ZohoEvaluationManager() {
       {showPlannedTasksModal && (
         <ZohoPlannedTasksModal
           isOpen={showPlannedTasksModal}
-          targetDate={todayStr}
           onClose={() => setShowPlannedTasksModal(false)}
           onSyncComplete={() => {
             void fetchQueuedTasksCount();

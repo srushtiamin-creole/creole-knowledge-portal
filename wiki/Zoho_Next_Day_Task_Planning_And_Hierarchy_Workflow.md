@@ -164,6 +164,12 @@ Even if Aman's task is nested under `others 20`, the Zoho task creation payload 
 * It enables CKP to evaluate Aman's individual performance during the 10:00 PM evaluation cron.
 * It keeps the project's overall budget organized in Zoho without sending unwanted notification emails to other team members.
 
+### 4. Planned Task Persistence & Refresh Durability
+* **Multi-Tier Persistence**: Tasks added via the User Dashboard are saved both to `public.zoho_tasks` via `POST /api/user/zoho/planned-tasks` and locally in browser `localStorage`.
+* **Schema Resilience**: Database inserts support backward compatibility for unmigrated database environments by gracefully attempting with `sync_status = 'queued'`, and falling back to base columns upon PostgreSQL schema cache errors (PGRST204).
+* **Zero-Flash Hydration**: On browser refresh (F5), tasks are instantly loaded synchronously via `getLocalTasksForDate()`, avoiding zero-task blinks while authentication session cookies settle.
+* **Non-Destructive Sync Merge**: The component merges server-confirmed tasks with any pending local tasks (`task_...`), preventing empty server responses from deleting locally queued entries.
+
 ---
 
 ## ⏰ 5. The Cron Architecture & Schedules
@@ -197,7 +203,16 @@ flowchart TD
      * Creates each task under the developer's subtask bucket in Zoho with duration label `[4.0 hrs]`.
      * Updates database record status to `'Open'` with the generated `zoho_task_id` and deep link.
      * Dispatches the **Morning 8:45 AM Admin Summary Digest Email** with developer names and task counts.
-  3. **Admin Manual "Sync Task" Trigger**:
+  3. **Admin Multi-Date Queue & Real-Time Sync**:
+     * **Multi-Date Chronological Queue**: When viewing planned tasks in the Admin Console, tasks are ordered ascending by target date (`a.localeCompare(b)`):
+       - Today's tasks (e.g. 25th) appear at the top with their target date header. If any 25th task is still queued after the morning cron, it remains visible for monitoring or manual re-sync.
+       - Tomorrow's tasks (e.g. 26th) submitted by developers during the day appear directly in the queue below the 25th tasks.
+     * **Real-Time Dynamic Synchronization**: The Admin Console connects to Supabase Realtime (`zoho_tasks`) and runs active window-focus and 4-5s background polling:
+       - **Task Creation**: When a developer adds a task for tomorrow (26th), it appears instantly in the queue.
+       - **Task Updates**: When a developer updates task title, description, or hours, changes reflect in real time.
+       - **Task Deletions**: When a developer deletes a planned task, it is removed instantly from the Admin Queue and the badge count decrements immediately.
+     * **Multi-Date On-Demand Ingestion**: Clicking **"Sync Queued to Zoho"** collects all queued dates and pushes all pending deliverables to Zoho Projects without date truncation.
+  4. **Admin Manual "Sync Task" Trigger**:
      * In Admin Console, if parent task was missing at 8:45 AM, clicking **"Sync Task"** runs this exact sync workflow on demand once the PM adds the parent task in Zoho.
 
 ### Cron 2: Weekday 8:30 AM Morning Evaluation Cron (`/api/cron/zoho-evaluation`)
@@ -265,13 +280,21 @@ CREATE TABLE IF NOT EXISTS public.zoho_weekly_containers (
 
 ### User Flow on `/dashboard/zoho-evaluation`:
 1. **Next-Day Planner Card**:
-   * Shows a clean card titled **"Plan Tomorrow's Tasks"** (or **"Plan Monday's Tasks"** on Fridays).
-   * Displays the countdown to the **8:30 AM cutoff**.
-2. **Form Inputs**:
-   * **Project**: Dropdown populated from active Zoho projects.
-   * **Task Title**: Clear title input (e.g., `Refactor user authentication flow`).
-   * **Estimated Hours**: Numeric input / slider (e.g., `4.0 hrs`).
-   * **Description / Acceptance Criteria**: Textarea for detailed technical expectations (minimum 40 words).
+   * Shows a clean card titled **"Plan Next Day's Task"**.
+   * Description indicates: *"Tasks submitted here are automatically queued and created in Zoho Projects by 8:30AM."*
+2. **Form Structure (4-Row Layout)**:
+   * **Row 1 — Projects & Hours**:
+     * **Projects**: Dropdown of active Zoho projects with live search filter inside dropdown menu (search icon removed from trigger button).
+     * **Hours**: Planned duration in `00:00` format (up to 4 hours max) with side stepper up/down buttons (+1h / -1h).
+   * **Row 2 — Task Title**:
+     * Specific title input with placeholder *"Describe your task title in 6-8 words"*.
+   * **Row 3 — Task Description**:
+     * Detailed technical scope and acceptance criteria (40 words min).
+     * Live word counter displaying `0/40 words minimum` updating dynamically to `{count}/40 words minimum`.
+     * Smart bullet point insertion (`• `) with automatic continuation on Enter key.
+   * **Row 4 — Submission & Mandatory Legend**:
+     * Right-aligned **Add Task** button (or **Update Task** in edit mode).
+     * Directly below the button, above the divider line: `* Fields marked with an asterisk are mandatory`.
 3. **Cutoff Behavior**:
    * Before 8:30 AM: Users can add, edit, or delete items for the target workday.
    * At 8:30 AM: Form locks automatically; shows badge: `"8:30 AM Cutoff Passed — Submissions Locked"`.
@@ -361,4 +384,33 @@ To maintain data integrity and prevent orphaned tasks:
    * Assigned projects are normally cached for 30 minutes in memory for high-speed planner rendering.
    * If a Project Manager assigns a developer to a new project in Zoho Projects during the day, the developer clicks the **Refresh** button (`↻`) beside the Target Project dropdown.
    * This immediately triggers `/api/user/zoho/projects?refresh=true`, which bypasses the cache, queries Zoho Projects REST API live, and instantly populates the newly allocated project into the dropdown.
+
+---
+
+## 📋 12. Admin Task Queue & Sync Pipeline Verification
+
+### Queue-Only Admin Review Modal
+The Admin Review Modal (`ZohoPlannedTasksModal`) strictly presents the **Queue List** of tasks waiting to be synchronized into Zoho Projects:
+* Synced tasks are omitted from the modal view to keep the administrative queue focused on actionable, pending items.
+* Developers' planned tasks for today (25th) and upcoming workdays (26th) are grouped chronologically.
+* Real-time Supabase subscriptions keep the modal in sync whenever a developer adds, edits, or deletes an item before the 8:30 AM cutoff.
+
+### Zoho Task Creation & Queue Removal Guarantee
+When the morning 8:45 AM cron or an admin triggers synchronization:
+1. **Zoho Task Payload Construction**:
+   * **Title**: Formatted as `${task.task_name} [${durationLabel}]` (e.g., `Implement OAuth Flow [4.0 hrs]`).
+   * **Description**: Complete multi-line scope notes and acceptance criteria (`task.task_description`).
+   * **Duration & Work Hours**: Passed in `HH:MM` standard (`duration: '04:00'`, `work: '04:00'`, and `owner_work`).
+   * **Assignee**: Developer mapped Zoho user ID (`person_responsible: zohoUserId`).
+   * **Container**: Level 3 user subtask bucket (`parent_id: workTaskParentId`).
+2. **Atomic Database State Update**:
+   * The Zoho Projects API is called.
+   * Only upon verified success (`createRes.success && createRes.taskId`), the database row in `public.zoho_tasks` is updated:
+     - `zoho_task_id = createRes.taskId` (permanent Zoho ID replaces temporary `temp_*` ID)
+     - `zoho_link = createRes.link`
+     - `zoho_status = 'Open'`
+     - `sync_status = 'synced'`
+3. **Queue Removal**:
+   * Because the modal and queue queries filter strictly for un-synced items (`sync_status = 'queued'` or `zoho_task_id.like.temp_%` or `zoho_status = 'Planned'`), the database update atomically removes the task from the queue list.
+   * If task creation fails, the task remains flagged in the queue (`sync_status = 'failed'`) without data loss, ready for retry.
 

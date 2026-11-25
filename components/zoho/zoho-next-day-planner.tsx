@@ -19,6 +19,7 @@ import {
   Check,
   List,
   RefreshCw,
+  Pencil,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
@@ -54,7 +55,7 @@ interface ZohoNextDayPlannerProps {
  * - On weekdays (Mon-Thu) AFTER 9:00 AM: target is TOMORROW (+1 day).
  * - On Friday AFTER 9:00 AM and all weekend (Sat-Sun): target is MONDAY.
  */
-function getNextWorkingDayIST(): { dateStr: string; label: string; isMonday: boolean; isToday: boolean } {
+export function getNextWorkingDayIST(): { dateStr: string; label: string; isMonday: boolean; isToday: boolean } {
   // Current time in IST
   const now = new Date();
   const utc = now.getTime() + now.getTimezoneOffset() * 60000;
@@ -173,6 +174,44 @@ export interface ProjectOption {
   name: string;
 }
 
+/**
+ * Robust helper to load planned tasks for a target date from localStorage across email keys.
+ */
+export function getLocalTasksForDate(dateStr: string, email?: string): PlannedTaskItem[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    // 1. Direct key with user email
+    if (email) {
+      const saved = localStorage.getItem(`ckp_planned_tasks_${dateStr}_${email}`);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    }
+    // 2. Direct key with default
+    const defaultSaved = localStorage.getItem(`ckp_planned_tasks_${dateStr}_default`);
+    if (defaultSaved) {
+      const parsed = JSON.parse(defaultSaved);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+    // 3. Scan for any matching key for this date
+    const prefix = `ckp_planned_tasks_${dateStr}_`;
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith(prefix)) {
+        const val = localStorage.getItem(key);
+        if (val) {
+          const parsed = JSON.parse(val);
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        }
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return [];
+}
+
 const DEFAULT_PROJECT_OPTIONS: ProjectOption[] = [
   { id: 'ckp_main', name: 'Creole Knowledge Portal' },
   { id: 'creole_web', name: 'Creole Website Revamp' },
@@ -186,17 +225,24 @@ export default function ZohoNextDayPlanner({
   userEmail = '',
   className,
 }: ZohoNextDayPlannerProps) {
+  const nextWorkingDay = useMemo(() => getNextWorkingDayIST(), []);
+  const [cutoffStatus, setCutoffStatus] = useState(() => checkCutoffStatus(nextWorkingDay.dateStr));
+
   const [isExpanded, setIsExpanded] = useState(true);
-  const [tasks, setTasks] = useState<PlannedTaskItem[]>([]);
+  const [tasks, setTasks] = useState<PlannedTaskItem[]>(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      return getLocalTasksForDate(nextWorkingDay.dateStr, userEmail);
+    } catch {
+      return [];
+    }
+  });
   const [projectOptions, setProjectOptions] = useState<ProjectOption[]>(DEFAULT_PROJECT_OPTIONS);
   const [loadingProjects, setLoadingProjects] = useState(false);
   const [projectName, setProjectName] = useState(DEFAULT_PROJECT_OPTIONS[0].name);
   const [taskTitle, setTaskTitle] = useState('');
   const [plannedHoursInput, setPlannedHoursInput] = useState<string>('04:00');
   const [description, setDescription] = useState('');
-
-  const nextWorkingDay = useMemo(() => getNextWorkingDayIST(), []);
-  const [cutoffStatus, setCutoffStatus] = useState(() => checkCutoffStatus(nextWorkingDay.dateStr));
 
   // Edit task state (allowing developers to edit tomorrow's tasks before 8:30 AM)
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
@@ -250,29 +296,19 @@ export default function ZohoNextDayPlanner({
       const lineStart = text.lastIndexOf('\n', pos - 1) + 1;
       const currentLine = text.substring(lineStart, pos);
 
-      // Check if current line starts with a bullet marker (• or -)
-      const bulletMatch = currentLine.match(/^(\s*)([•\-])\s+/);
+      // Check if current line starts with a bullet marker (• or - or *)
+      const bulletMatch = currentLine.match(/^(\s*)([•\-\*])\s*/);
       if (bulletMatch) {
-        // If line is just the bullet marker, clear it on enter
-        if (currentLine.trim() === '•' || currentLine.trim() === '-') {
-          e.preventDefault();
-          const newText = text.substring(0, lineStart) + text.substring(pos);
-          setDescription(newText);
-          setTimeout(() => {
-            textarea.setSelectionRange(lineStart, lineStart);
-          }, 0);
-          return;
-        }
-
         e.preventDefault();
-        const indent = bulletMatch[1];
-        const marker = bulletMatch[2];
+        const indent = bulletMatch[1] || '';
+        const marker = '•';
         const nextBullet = `\n${indent}${marker} `;
         const newText = text.substring(0, pos) + nextBullet + text.substring(pos);
         setDescription(newText);
         setTimeout(() => {
           textarea.setSelectionRange(pos + nextBullet.length, pos + nextBullet.length);
         }, 0);
+        return;
       }
     }
   };
@@ -330,16 +366,28 @@ export default function ZohoNextDayPlanner({
     return () => clearInterval(timer);
   }, [nextWorkingDay.dateStr]);
 
-  // Load tasks from API (with localStorage fallback)
+  // Load tasks from API (with localStorage fallback and pending task preservation)
   useEffect(() => {
     let isMounted = true;
     async function loadTasks() {
+      // 1. Instantly populate from local storage if state is currently empty
+      const local = getLocalTasksForDate(nextWorkingDay.dateStr, userEmail);
+      if (local.length > 0 && isMounted) {
+        setTasks((prev) => (prev.length === 0 ? local : prev));
+      }
+
+      // 2. Fetch from API
       try {
-        const res = await fetch(`/api/user/zoho/planned-tasks?date=${nextWorkingDay.dateStr}`);
+        const queryParams = new URLSearchParams();
+        queryParams.set('date', nextWorkingDay.dateStr);
+        if (userEmail) {
+          queryParams.set('email', userEmail);
+        }
+        const res = await fetch(`/api/user/zoho/planned-tasks?${queryParams.toString()}`);
         if (res.ok) {
           const json = await res.json();
           if (isMounted && Array.isArray(json.tasks)) {
-            const mapped: PlannedTaskItem[] = json.tasks.map((t: any) => ({
+            const serverTasks: PlannedTaskItem[] = json.tasks.map((t: any) => ({
               id: t.id,
               projectName: t.project_name,
               taskTitle: t.task_name,
@@ -348,9 +396,22 @@ export default function ZohoNextDayPlanner({
               createdAt: t.created_time || new Date().toISOString(),
               targetDate: t.task_date,
             }));
-            setTasks(mapped);
+
+            // Preserve any pending local tasks created offline or queued with temp IDs ('task_...')
+            const currentLocal = getLocalTasksForDate(nextWorkingDay.dateStr, userEmail);
+            const pendingLocal = currentLocal.filter(
+              (lt) =>
+                lt.id.startsWith('task_') &&
+                !serverTasks.some((st) => st.taskTitle.toLowerCase() === lt.taskTitle.toLowerCase())
+            );
+
+            const merged = [...serverTasks, ...pendingLocal];
+            setTasks(merged);
             try {
-              localStorage.setItem(storageKey, JSON.stringify(mapped));
+              localStorage.setItem(storageKey, JSON.stringify(merged));
+              if (userEmail) {
+                localStorage.setItem(`ckp_planned_tasks_${nextWorkingDay.dateStr}_default`, JSON.stringify(merged));
+              }
             } catch {
               // Ignore storage errors
             }
@@ -363,10 +424,9 @@ export default function ZohoNextDayPlanner({
 
       // LocalStorage fallback
       try {
-        const saved = localStorage.getItem(storageKey);
-        if (saved && isMounted) {
-          const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed)) setTasks(parsed);
+        const fallbackTasks = getLocalTasksForDate(nextWorkingDay.dateStr, userEmail);
+        if (fallbackTasks.length > 0 && isMounted) {
+          setTasks(fallbackTasks);
         }
       } catch {
         // Ignore parse errors
@@ -376,13 +436,16 @@ export default function ZohoNextDayPlanner({
     return () => {
       isMounted = false;
     };
-  }, [nextWorkingDay.dateStr, storageKey]);
+  }, [nextWorkingDay.dateStr, storageKey, userEmail]);
 
   // Persist tasks to localStorage
   const saveTasks = (newTasks: PlannedTaskItem[]) => {
     setTasks(newTasks);
     try {
       localStorage.setItem(storageKey, JSON.stringify(newTasks));
+      if (userEmail) {
+        localStorage.setItem(`ckp_planned_tasks_${nextWorkingDay.dateStr}_default`, JSON.stringify(newTasks));
+      }
     } catch {
       // Ignore storage errors
     }
@@ -557,6 +620,25 @@ export default function ZohoNextDayPlanner({
     }
   };
 
+  // Hours stepper handlers (up adds 1h, down decreases 1h, max 4 hours)
+  const incrementHour = () => {
+    if (cutoffStatus.isLocked) return;
+    const currentMins = parsedDuration.isValid ? parsedDuration.totalMinutes : 0;
+    const newMins = Math.min(240, currentMins + 60);
+    const hh = Math.floor(newMins / 60).toString().padStart(2, '0');
+    const mm = (newMins % 60).toString().padStart(2, '0');
+    setPlannedHoursInput(`${hh}:${mm}`);
+  };
+
+  const decrementHour = () => {
+    if (cutoffStatus.isLocked) return;
+    const currentMins = parsedDuration.isValid ? parsedDuration.totalMinutes : 0;
+    const newMins = Math.max(0, currentMins - 60);
+    const hh = Math.floor(newMins / 60).toString().padStart(2, '0');
+    const mm = (newMins % 60).toString().padStart(2, '0');
+    setPlannedHoursInput(`${hh}:${mm}`);
+  };
+
   // Quality & Deliverable Validation (word count >= 40, non-vague title, relevance)
   const qualityResult = useMemo(() => {
     return validateTaskQuality(taskTitle, description, MIN_DESCRIPTION_WORDS);
@@ -598,6 +680,8 @@ export default function ZohoNextDayPlanner({
             taskName: taskTitle.trim(),
             taskDescription: description.trim(),
             plannedHours: parsedDuration.decimalHours,
+            targetDate: nextWorkingDay.dateStr,
+            userEmail: userEmail || undefined,
           }),
         });
       } catch {
@@ -639,6 +723,7 @@ export default function ZohoNextDayPlanner({
           taskDescription: newTask.description,
           plannedHours: newTask.plannedHours,
           targetDate: newTask.targetDate,
+          userEmail: userEmail || undefined,
         }),
       });
       if (res.ok) {
@@ -647,9 +732,16 @@ export default function ZohoNextDayPlanner({
           const finalized = updated.map((t) => (t.id === tempId ? { ...t, id: json.task.id } : t));
           saveTasks(finalized);
         }
+      } else {
+        const errJson = await res.json().catch(() => ({}));
+        console.error('[ZohoNextDayPlanner] Server rejected planned task:', errJson);
+        if (res.status === 400 || res.status === 403) {
+          setTasks((prev) => prev.filter((t) => t.id !== tempId));
+          alert(errJson.error || 'Failed to save task to server.');
+        }
       }
-    } catch {
-      // Keep optimistic local task
+    } catch (err) {
+      console.warn('[ZohoNextDayPlanner] Network error saving task to server, preserved locally:', err);
     }
   };
 
@@ -662,7 +754,10 @@ export default function ZohoNextDayPlanner({
     saveTasks(updated);
 
     try {
-      await fetch(`/api/user/zoho/planned-tasks?id=${encodeURIComponent(id)}`, {
+      const queryParams = new URLSearchParams();
+      queryParams.set('id', id);
+      if (userEmail) queryParams.set('email', userEmail);
+      await fetch(`/api/user/zoho/planned-tasks?${queryParams.toString()}`, {
         method: 'DELETE',
       });
     } catch {
@@ -691,38 +786,16 @@ export default function ZohoNextDayPlanner({
               <Calendar className="w-5 h-5" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-base sm:text-lg font-bold text-zinc-900 dark:text-white">
-                  {nextWorkingDay.isToday
-                    ? "Plan Today's Tasks"
-                    : nextWorkingDay.isMonday
-                    ? "Plan Monday's Tasks"
-                    : "Plan Tomorrow's Tasks"}
-                </h2>
-                <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-teal-500/20 text-teal-700 dark:text-teal-300">
-                  {nextWorkingDay.label}
-                </span>
-              </div>
+              <h2 className="text-base sm:text-lg font-bold text-zinc-900 dark:text-white">
+                Plan Next Day&apos;s Task
+              </h2>
               <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                Tasks submitted here are automatically queued and created in Zoho Projects via the 8:45 AM cron
+                Tasks submitted here are automatically queued and created in Zoho Projects by 8:30AM.
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-3 self-end sm:self-auto">
-            {/* Cutoff Status Badge */}
-            <div
-              className={cn(
-                'flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold',
-                cutoffStatus.isLocked
-                  ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-900/50'
-                  : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/50'
-              )}
-            >
-              {cutoffStatus.isLocked ? <Lock className="w-3.5 h-3.5" /> : <Clock className="w-3.5 h-3.5" />}
-              <span>{cutoffStatus.timeRemainingText}</span>
-            </div>
-
             <button
               type="button"
               onClick={() => setIsExpanded(!isExpanded)}
@@ -854,13 +927,14 @@ export default function ZohoNextDayPlanner({
           )}
 
           {/* Quick Task Entry / Edit Form */}
-          <form onSubmit={handleSaveTask} className="space-y-4">
+          <form id="zoho-task-planner-form" onSubmit={handleSaveTask} className="space-y-4">
+            {/* Row 1: Projects & Hours */}
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
-              {/* Searchable Target Project Selection */}
-              <div className="sm:col-span-4 space-y-1">
+              {/* Projects */}
+              <div className="sm:col-span-8 space-y-1">
                 <div className="flex items-center justify-between">
                   <label className="text-[11px] font-bold text-zinc-600 dark:text-zinc-400 uppercase tracking-wider flex items-center gap-1">
-                    <FolderKanban className="w-3.5 h-3.5 text-zinc-400" /> Target Project <span className="text-rose-500 font-bold">*</span>
+                    <FolderKanban className="w-3.5 h-3.5 text-zinc-400" /> Projects <span className="text-rose-500 font-bold">*</span>
                   </label>
                   <button
                     type="button"
@@ -879,14 +953,13 @@ export default function ZohoNextDayPlanner({
                     type="button"
                     disabled={cutoffStatus.isLocked}
                     onClick={() => setIsProjectDropdownOpen(!isProjectDropdownOpen)}
-                    className="w-full text-xs font-medium px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-800/60 text-zinc-900 dark:text-white flex items-center justify-between gap-2 focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:opacity-50 cursor-pointer"
+                    className="w-full h-[38px] text-xs font-medium px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-800/60 text-zinc-900 dark:text-white flex items-center justify-between gap-2 focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:opacity-50 cursor-pointer shadow-2xs"
                     aria-label="Select target project"
                   >
                     <span className="truncate">
                       {projectName}
                     </span>
                     <div className="flex items-center gap-1 shrink-0 text-zinc-400">
-                      <Search className="w-3.5 h-3.5" />
                       <ChevronDown className="w-3.5 h-3.5" />
                     </div>
                   </button>
@@ -951,102 +1024,49 @@ export default function ZohoNextDayPlanner({
                 </div>
               </div>
 
-              {/* Task Title */}
-              <div className="sm:col-span-5 space-y-1">
+              {/* Hours with side up/down stepper icons */}
+              <div className="sm:col-span-4 space-y-1">
                 <label className="text-[11px] font-bold text-zinc-600 dark:text-zinc-400 uppercase tracking-wider flex items-center gap-1">
-                  Task Title <span className="text-rose-500 font-bold">*</span>
-                </label>
-                <input
-                  type="text"
-                  disabled={cutoffStatus.isLocked}
-                  required
-                  placeholder="e.g. Implement user profile picture upload & API tests"
-                  value={taskTitle}
-                  onChange={(e) => setTaskTitle(e.target.value)}
-                  className="w-full text-xs font-medium px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-800/60 text-zinc-900 dark:text-white placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:opacity-50"
-                />
-                {taskTitle.trim().length > 0 && qualityResult.titleError && (
-                  <p className="text-[10px] text-amber-600 dark:text-amber-400 font-medium flex items-center gap-1 pt-0.5">
-                    <AlertCircle className="w-3 h-3 shrink-0" />
-                    <span>{qualityResult.titleError}</span>
-                  </p>
-                )}
-              </div>
-
-              {/* Planned Duration & Submit Button */}
-              <div className="sm:col-span-3 space-y-1">
-                <label className="text-[11px] font-bold text-zinc-600 dark:text-zinc-400 uppercase tracking-wider flex items-center justify-between">
-                  <span className="flex items-center gap-1">
-                    Planned Time <span className="text-zinc-400 font-normal lowercase">(00:00)</span> <span className="text-rose-500 font-bold">*</span>
-                  </span>
-                  <span
-                    className={cn(
-                      'font-extrabold text-xs transition-colors',
-                      parsedDuration.isValid ? 'text-teal-600 dark:text-teal-400' : 'text-amber-500'
-                    )}
-                  >
-                    {parsedDuration.isValid
-                      ? `${formatMinutesToClock(parsedDuration.totalMinutes)} hrs (${parsedDuration.decimalHours}h)`
-                      : '00:01 - 04:00'}
-                  </span>
+                  Hours <span className="text-rose-500 font-bold">*</span>
                 </label>
                 <div className="flex items-center gap-1.5">
-                  <input
-                    type="text"
-                    list="planner-hours-suggestions"
-                    disabled={cutoffStatus.isLocked}
-                    required
-                    maxLength={5}
-                    aria-label="Planned duration"
-                    placeholder="00:00"
-                    value={plannedHoursInput}
-                    onChange={(e) => handleDurationInputChange(e.target.value)}
-                    onBlur={handleDurationBlur}
-                    className="w-24 text-xs font-semibold px-2.5 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-800/60 text-zinc-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:opacity-50 text-center tracking-wider"
-                  />
-                  <datalist id="planner-hours-suggestions">
-                    <option value="00:15">00:15 (15 mins)</option>
-                    <option value="00:30">00:30 (30 mins)</option>
-                    <option value="00:45">00:45 (45 mins)</option>
-                    <option value="01:00">01:00 (1 hr)</option>
-                    <option value="01:30">01:30 (1.5 hrs)</option>
-                    <option value="02:00">02:00 (2 hrs)</option>
-                    <option value="03:00">03:00 (3 hrs)</option>
-                    <option value="04:00">04:00 (4 hrs)</option>
-                  </datalist>
-                  <button
-                    type="submit"
-                    disabled={
-                      cutoffStatus.isLocked ||
-                      !qualityResult.isValid ||
-                      !parsedDuration.isValid
-                    }
-                    title={
-                      !qualityResult.isValid
-                        ? qualityResult.descriptionError || qualityResult.titleError || qualityResult.relevanceError
-                        : !parsedDuration.isValid
-                        ? parsedDuration.error || undefined
-                        : undefined
-                    }
-                    className={cn(
-                      'flex-1 text-xs font-bold py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 transition-all shadow-sm disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed',
-                      editingTaskId
-                        ? 'bg-amber-600 hover:bg-amber-500 text-white disabled:hover:bg-amber-600'
-                        : 'bg-teal-600 hover:bg-teal-500 text-white disabled:hover:bg-teal-600'
-                    )}
-                  >
-                    {editingTaskId ? (
-                      <>
-                        <Check className="w-3.5 h-3.5" />
-                        <span>Update Task</span>
-                      </>
-                    ) : (
-                      <>
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>Add Task</span>
-                      </>
-                    )}
-                  </button>
+                  <div className="flex items-center w-full h-[38px] rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-800/60 focus-within:ring-2 focus-within:ring-teal-500 focus-within:border-teal-500 transition-all overflow-hidden shadow-2xs">
+                    <input
+                      type="text"
+                      disabled={cutoffStatus.isLocked}
+                      required
+                      maxLength={5}
+                      aria-label="Planned duration"
+                      placeholder="00:00"
+                      value={plannedHoursInput}
+                      onChange={(e) => handleDurationInputChange(e.target.value)}
+                      onBlur={handleDurationBlur}
+                      className="flex-1 min-w-0 bg-transparent text-xs font-semibold px-3 py-2 text-zinc-900 dark:text-white placeholder:text-zinc-400 focus:outline-none tracking-wider disabled:opacity-50"
+                    />
+                    <div className="flex flex-col h-full border-l border-zinc-200 dark:border-zinc-700/80 bg-zinc-100/70 dark:bg-zinc-800/90 shrink-0 w-7">
+                      <button
+                        type="button"
+                        onClick={incrementHour}
+                        disabled={cutoffStatus.isLocked || (parsedDuration.isValid && parsedDuration.totalMinutes >= 240)}
+                        className="flex-1 flex items-center justify-center text-zinc-500 hover:text-teal-600 dark:text-zinc-400 dark:hover:text-teal-400 hover:bg-teal-500/10 active:bg-teal-500/20 disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                        title="Add 1 hour (max 4 hours)"
+                        aria-label="Add 1 hour"
+                      >
+                        <ChevronUp className="w-3.5 h-3.5 stroke-[2.5]" />
+                      </button>
+                      <div className="h-px bg-zinc-200 dark:bg-zinc-700/80" />
+                      <button
+                        type="button"
+                        onClick={decrementHour}
+                        disabled={cutoffStatus.isLocked || (parsedDuration.isValid && parsedDuration.totalMinutes <= 0)}
+                        className="flex-1 flex items-center justify-center text-zinc-500 hover:text-teal-600 dark:text-zinc-400 dark:hover:text-teal-400 hover:bg-teal-500/10 active:bg-teal-500/20 disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                        title="Decrease 1 hour"
+                        aria-label="Decrease 1 hour"
+                      >
+                        <ChevronDown className="w-3.5 h-3.5 stroke-[2.5]" />
+                      </button>
+                    </div>
+                  </div>
                 </div>
                 {!parsedDuration.isValid && plannedHoursInput.trim() !== '' && (
                   <p className="text-[10px] text-amber-600 dark:text-amber-400 font-medium flex items-center gap-1 pt-0.5">
@@ -1057,12 +1077,34 @@ export default function ZohoNextDayPlanner({
               </div>
             </div>
 
-            {/* Task Description & Deliverables Input */}
+            {/* Row 2: Task Title */}
+            <div className="space-y-1">
+              <label className="text-[11px] font-bold text-zinc-600 dark:text-zinc-400 uppercase tracking-wider flex items-center gap-1">
+                Task Title <span className="text-rose-500 font-bold">*</span>
+              </label>
+              <input
+                type="text"
+                disabled={cutoffStatus.isLocked}
+                required
+                placeholder="Describe your task title in 6-8 words"
+                value={taskTitle}
+                onChange={(e) => setTaskTitle(e.target.value)}
+                className="w-full text-xs font-medium px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-800/60 text-zinc-900 dark:text-white placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:opacity-50"
+              />
+              {taskTitle.trim().length > 0 && qualityResult.titleError && (
+                <p className="text-[10px] text-amber-600 dark:text-amber-400 font-medium flex items-center gap-1 pt-0.5">
+                  <AlertCircle className="w-3 h-3 shrink-0" />
+                  <span>{qualityResult.titleError}</span>
+                </p>
+              )}
+            </div>
+
+            {/* Row 3: Task Description */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between flex-wrap gap-1">
                 <div className="flex items-center gap-2">
                   <label className="text-[11px] font-bold text-zinc-600 dark:text-zinc-400 uppercase tracking-wider flex items-center gap-1">
-                    Task Description & Technical Scope <span className="text-rose-500 font-bold">*</span>
+                    Task Description <span className="text-rose-500 font-bold">*</span>
                   </label>
                   <button
                     type="button"
@@ -1075,24 +1117,18 @@ export default function ZohoNextDayPlanner({
                     <span>Bullet List (•)</span>
                   </button>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
                   <span
                     className={cn(
-                      'text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1 tabular-nums transition-colors',
+                      'text-xs font-bold transition-colors',
                       qualityResult.wordCount >= MIN_DESCRIPTION_WORDS
-                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
-                        : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30'
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : qualityResult.wordCount > 0
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-zinc-500 dark:text-zinc-400'
                     )}
                   >
-                    {qualityResult.wordCount >= MIN_DESCRIPTION_WORDS ? (
-                      <CheckCircle2 className="w-3 h-3 text-emerald-500" />
-                    ) : (
-                      <Clock className="w-3 h-3 text-amber-500" />
-                    )}
-                    <span>{qualityResult.wordCount} / {MIN_DESCRIPTION_WORDS} words min</span>
-                  </span>
-                  <span className="text-[10px] text-rose-500 font-semibold hidden sm:inline">
-                    * Compulsory for Zoho & AI Evaluation
+                    {qualityResult.wordCount}/{MIN_DESCRIPTION_WORDS} words minimum
                   </span>
                 </div>
               </div>
@@ -1108,12 +1144,12 @@ export default function ZohoNextDayPlanner({
                 className="w-full text-xs font-medium px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-800/60 text-zinc-900 dark:text-white placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:opacity-50 resize-y min-h-[72px]"
               />
 
-              {/* Description Word Count Guidance Note */}
-              {description.trim().length > 0 && qualityResult.wordCount < MIN_DESCRIPTION_WORDS && (
-                <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-200 dark:border-amber-900/40 text-amber-800 dark:text-amber-200 text-[11px] flex items-start gap-2">
-                  <AlertCircle className="w-3.5 h-3.5 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
+              {/* Description Quality / Gibberish / Repetition Warning */}
+              {description.trim().length > 0 && qualityResult.wordCount >= MIN_DESCRIPTION_WORDS && qualityResult.descriptionError && (
+                <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-200 dark:border-rose-900/40 text-rose-800 dark:text-rose-200 text-[11px] flex items-start gap-2">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0 text-rose-600 dark:text-rose-400 mt-0.5" />
                   <span>
-                    <strong>Detailed Scope Required:</strong> Current word count is <strong>{qualityResult.wordCount}</strong> / {MIN_DESCRIPTION_WORDS} words ({MIN_DESCRIPTION_WORDS - qualityResult.wordCount} more words required). Elaborate on acceptance criteria, components/endpoints touched, or QA verification notes to enable adding this task.
+                    <strong>Quality Check:</strong> {qualityResult.descriptionError}
                   </span>
                 </div>
               )}
@@ -1137,7 +1173,45 @@ export default function ZohoNextDayPlanner({
               )}
             </div>
 
-
+            {/* Row 4: Submit Button & Mandatory Legend */}
+            <div className="flex flex-col items-end gap-1.5 pt-1">
+              <button
+                type="submit"
+                disabled={
+                  cutoffStatus.isLocked ||
+                  !qualityResult.isValid ||
+                  !parsedDuration.isValid
+                }
+                title={
+                  !qualityResult.isValid
+                    ? qualityResult.descriptionError || qualityResult.titleError || qualityResult.relevanceError
+                    : !parsedDuration.isValid
+                    ? parsedDuration.error || undefined
+                    : undefined
+                }
+                className={cn(
+                  'text-xs font-bold py-2.5 px-6 rounded-xl flex items-center justify-center gap-1.5 transition-all shadow-sm disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed',
+                  editingTaskId
+                    ? 'bg-amber-600 hover:bg-amber-500 text-white disabled:hover:bg-amber-600'
+                    : 'bg-teal-600 hover:bg-teal-500 text-white disabled:hover:bg-teal-600'
+                )}
+              >
+                {editingTaskId ? (
+                  <>
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Update Task</span>
+                  </>
+                ) : (
+                  <>
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Task</span>
+                  </>
+                )}
+              </button>
+              <p className="text-[11px] text-rose-500 dark:text-rose-400 font-medium">
+                * Fields marked with an asterisk are mandatory
+              </p>
+            </div>
           </form>
 
           {/* List of Planned Tasks for Tomorrow - STRICTLY READ-ONLY (no edit controls in list) */}
@@ -1168,7 +1242,7 @@ export default function ZohoNextDayPlanner({
                   No tasks planned yet for {nextWorkingDay.label}.
                 </p>
                 <p className="text-[11px] text-zinc-400 max-w-md mx-auto">
-                  Add your planned deliverables above before 8:30 AM. The system will automatically place them inside your weekly Zoho subtask bucket at 8:45 AM!
+                  Add your planned deliverables above before 8:30 AM.
                 </p>
               </div>
             ) : (
@@ -1210,18 +1284,42 @@ export default function ZohoNextDayPlanner({
                       </span>
 
                       {!cutoffStatus.isLocked && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleDeleteTask(item.id);
-                          }}
-                          className="p-1.5 rounded-lg text-zinc-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors cursor-pointer"
-                          aria-label={`Delete task ${item.taskTitle}`}
-                          title="Delete task"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleSelectTaskToEdit(item);
+                              const formEl = document.getElementById('zoho-task-planner-form');
+                              if (typeof formEl?.scrollIntoView === 'function') {
+                                formEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                              }
+                            }}
+                            className={cn(
+                              'p-1.5 rounded-lg transition-colors cursor-pointer',
+                              editingTaskId === item.id
+                                ? 'text-amber-500 bg-amber-50 dark:bg-amber-950/30'
+                                : 'text-zinc-400 hover:text-teal-600 hover:bg-teal-50 dark:hover:bg-teal-950/30'
+                            )}
+                            aria-label={`Edit task ${item.taskTitle}`}
+                            title="Edit task"
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDeleteTask(item.id);
+                            }}
+                            className="p-1.5 rounded-lg text-zinc-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors cursor-pointer"
+                            aria-label={`Delete task ${item.taskTitle}`}
+                            title="Delete task"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
                       )}
                     </div>
                   </div>
@@ -1281,7 +1379,43 @@ export default function ZohoNextDayPlanner({
             </div>
 
             {/* Modal Footer */}
-            <div className="px-4 py-3 border-t border-zinc-800 flex justify-end bg-zinc-900/90">
+            <div className="px-4 py-3 border-t border-zinc-800 flex items-center justify-between gap-2 bg-zinc-900/90">
+              {!cutoffStatus.isLocked ? (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const taskToEdit = viewingTask;
+                      setViewingTask(null);
+                      handleSelectTaskToEdit(taskToEdit);
+                      const formEl = document.getElementById('zoho-task-planner-form');
+                      if (typeof formEl?.scrollIntoView === 'function') {
+                        formEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-teal-500/20 hover:bg-teal-500/30 text-teal-300 text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 border border-teal-500/30"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    <span>Edit Task</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const taskId = viewingTask.id;
+                      setViewingTask(null);
+                      handleDeleteTask(taskId);
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 border border-rose-500/20"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete</span>
+                  </button>
+                </div>
+              ) : (
+                <div />
+              )}
+
               <button
                 type="button"
                 onClick={() => setViewingTask(null)}

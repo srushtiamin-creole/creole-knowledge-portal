@@ -705,10 +705,16 @@ Administrators have granular, selective control over daily evaluation emails dir
    - The blog-related sidebar widgets (**Reading Streak** card and **This Week** weekly activity widget) are also hidden by default in user dashboard mode.
    - Any access to `/dashboard` automatically redirects to `/dashboard/zoho-evaluation` so employees immediately land on their Zoho evaluation and task planning workspace.
    - For preview/testing environments requiring full tab navigation, optional `showAllTabs` and `showWidgets` props are supported while maintaining default Zoho-only isolation for all user dashboard sessions.
-3. **User Dashboard Zoho Tab Linking**:
+3. **User Dashboard Zoho Screen Minimalist Layout**:
+   - In `app/dashboard/zoho-evaluation/page.tsx`, the top navigation header and summary area have been streamlined:
+     - **Removed Back Icon**: Eliminated the redundant `<ArrowLeft>` back button.
+     - **Removed Title & Subtitle**: Removed `"Zoho"` and `"Plan next-day deliverables and inspect daily AI performance evaluations"`.
+     - **Sub-Tabs Positioned on Left with Period Filter on Right in See Evaluation**: Positioned `"Add Tomorrow's Task"` and `"See Evaluation"` sub-tabs on the left, while placing the **Period Filter** (`Period:` + `ZohoDateFilterPicker`) on the right side of the exact same row (`justify-between`), shown exclusively in the `"See Evaluation"` tab (and hidden in `"Add Tomorrow's Task"`), replacing the lower redundant period card.
+     - **Retained User Details & Core Metrics, Removed Till-Date Evaluation Report Button**: Preserved the user details (employee name, email, role, experience level, AI tool subscriptions) and task metrics (Done Tasks, In QA Review, In Progress, Delayed Tasks, Logged Hours, Score), but strictly removed the **"Till-Date Evaluation Report (Weekly Additions)"** purple button and modal trigger on the user dashboard by omitting `onOpenWeeklyReport`.
+4. **User Dashboard Zoho Tab Linking**:
    - The primary CTA button ("View in Knowledge Portal &rarr;") routes users directly to `/dashboard/zoho-evaluation`, which is the user portal's dedicated Zoho Evaluation tab within `DashboardShell`.
    - Added seamless redirect in `DashboardShell.tsx` from `/dashboard?tab=zoho` to `/dashboard/zoho-evaluation` and in `next.config.ts` from `/dashboard/zoho` to `/dashboard/zoho-evaluation`.
-4. **Deep-Link Authentication Preservation**:
+5. **Deep-Link Authentication Preservation**:
    - In `middleware.ts`, unauthenticated requests to `/dashboard/zoho-evaluation` preserve the target path in the login query parameter: `/?next=%2Fdashboard%2Fzoho-evaluation`.
    - `app/page.tsx` forwards `next` through OAuth redirects (`options.redirectTo`), and `app/auth/callback/route.ts` honors `next` so users land directly on their Zoho evaluation after completing authentication.
 

@@ -128,28 +128,37 @@ describe('MyZohoEvaluationPage (User Portal Screen)', () => {
     });
   });
 
-  it('renders sub-tabs (Add Tomorrow Task and See Evaluation) and displays evaluation view when clicking See Evaluation', async () => {
+  it('renders sub-tabs (Add Tomorrow\'s Task and See Evaluation) on the left side and displays evaluation view when clicking See Evaluation', async () => {
     render(<MyZohoEvaluationPage />);
 
-    // Header & Sub-Tabs
-    expect(screen.getByRole('heading', { level: 1, name: 'Zoho' })).toBeDefined();
-    expect(screen.getByRole('button', { name: /Add Tomorrow Task/i })).toBeDefined();
+    // Header text and back icon are removed
+    expect(screen.queryByRole('heading', { level: 1, name: 'Zoho' })).toBeNull();
+    expect(screen.queryByRole('link', { name: /dashboard/i })).toBeNull();
+    expect(screen.getByRole('button', { name: /Add Tomorrow'?s Task/i })).toBeDefined();
     expect(screen.getByRole('button', { name: /See Evaluation/i })).toBeDefined();
 
-    // Default tab is Add Tomorrow Task (showing Plan Today's, Tomorrow's or Monday's Tasks depending on time/day)
-    expect(screen.getByText(/Plan (Today's|Tomorrow's|Monday's) Tasks/i)).toBeDefined();
+    // Default tab is Add Tomorrow's Task (showing Plan Next Day's Task header)
+    expect(screen.getByText("Plan Next Day's Task")).toBeDefined();
+
+    // Period filter is NOT shown in Add Tomorrow's Task tab
+    expect(screen.queryByText('Period:')).toBeNull();
 
     // Switch to See Evaluation tab
     fireEvent.click(screen.getByRole('button', { name: /See Evaluation/i }));
 
     // Wait for user evaluation data to load
     await waitFor(() => {
-      expect(screen.getByText('Jayesh Patel')).toBeDefined();
+      expect(screen.getByText('Period:')).toBeDefined();
     });
 
-    // Till-Date summary cards
+    // User profile detail, task metrics, and scores are present
+    expect(screen.getByText('Jayesh Patel')).toBeDefined();
+    expect(screen.getByText('Full Stack Developer')).toBeDefined();
     expect(screen.getByText('Done Tasks')).toBeDefined();
     expect(screen.getByText('28')).toBeDefined();
+
+    // But Till-Date Evaluation Report button is strictly removed from user dashboard
+    expect(screen.queryByText(/Till-Date Evaluation Report/i)).toBeNull();
 
     // Period filter label and count pill
     expect(screen.getByText('Period:')).toBeDefined();
@@ -224,13 +233,34 @@ describe('MyZohoEvaluationPage (User Portal Screen)', () => {
 
     // Should automatically restore to See Evaluation screen from localStorage
     await waitFor(() => {
-      expect(screen.getByText('Jayesh Patel')).toBeDefined();
+      expect(screen.getByText('Period:')).toBeDefined();
     });
-    expect(screen.queryByText(/Plan (Today's|Tomorrow's|Monday's) Tasks/i)).toBeNull();
+    expect(screen.queryByText("Plan Next Day's Task")).toBeNull();
 
     // Switching back to planner persists to localStorage
-    fireEvent.click(screen.getByRole('button', { name: /Add Tomorrow Task/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Add Tomorrow'?s Task/i }));
     expect(localStorage.getItem('ckp_zoho_active_view')).toBe('planner');
-    expect(screen.getByText(/Plan (Today's|Tomorrow's|Monday's) Tasks/i)).toBeDefined();
+    expect(screen.getByText("Plan Next Day's Task")).toBeDefined();
+    // Period filter is hidden when switching back to planner
+    expect(screen.queryByText('Period:')).toBeNull();
+  });
+
+  it('verifies user details, task metrics, and score are displayed while omitting the Till-Date Evaluation Report button', async () => {
+    render(<MyZohoEvaluationPage />);
+    fireEvent.click(screen.getByRole('button', { name: /See Evaluation/i }));
+    await waitFor(() => {
+      expect(screen.getByText('Jayesh Patel')).toBeDefined();
+    });
+    expect(screen.getByText('jayesh.patel@creolestudios.com')).toBeDefined();
+    expect(screen.getByText('Full Stack Developer')).toBeDefined();
+    expect(screen.getByText(/Mid \(3 yrs\)/i)).toBeDefined();
+    expect(screen.getByText('Done Tasks')).toBeDefined();
+    expect(screen.getByText('28')).toBeDefined();
+    expect(screen.getByText('Delayed Tasks')).toBeDefined();
+    expect(screen.getByText('1')).toBeDefined();
+    expect(screen.getByText('Score:')).toBeDefined();
+    expect(screen.getByText('89')).toBeDefined();
+    // Till-Date Evaluation Report button is omitted
+    expect(screen.queryByText(/Till-Date Evaluation Report/i)).toBeNull();
   });
 });

@@ -2,7 +2,7 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
-import ZohoNextDayPlanner from './zoho-next-day-planner';
+import ZohoNextDayPlanner, { getLocalTasksForDate, getNextWorkingDayIST } from './zoho-next-day-planner';
 
 const VALID_TITLE = 'Fix user profile picture upload & avatar endpoint';
 const VALID_DESC_40_WORDS =
@@ -27,34 +27,47 @@ describe('ZohoNextDayPlanner Component', () => {
   it('renders the planner header and target project dropdown', () => {
     render(<ZohoNextDayPlanner userName="Priya Sharma" userEmail="priya@creolestudios.com" />);
 
-    expect(screen.getByText(/Plan Tomorrow's Tasks|Plan Monday's Tasks/i)).toBeDefined();
-    expect(screen.getByText(/Target Project/i)).toBeDefined();
-    expect(screen.getByPlaceholderText(/Implement user profile picture upload/i)).toBeDefined();
+    expect(screen.getByText("Plan Next Day's Task")).toBeDefined();
+    expect(screen.getByText('Tasks submitted here are automatically queued and created in Zoho Projects by 8:30AM.')).toBeDefined();
+    expect(screen.queryByText(/remaining until 8:30 AM cutoff/i)).toBeNull();
+    expect(screen.getAllByText(/Projects/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByPlaceholderText(/Describe your task title in 6-8 words/i)).toBeDefined();
     expect(screen.getByText(/Add Task/i)).toBeDefined();
+    expect(screen.getByText(/Fields marked with an asterisk are mandatory/i)).toBeDefined();
   });
 
-  it('disables Add Task button and shows guidance note when description has fewer than 40 words', () => {
+  it('displays 0/40 words minimum initially, updates count dynamically as user types, and disables Add Task until 40 words are reached', () => {
     render(<ZohoNextDayPlanner userName="Priya Sharma" userEmail="priya@creolestudios.com" />);
 
-    const titleInput = screen.getByPlaceholderText(/Implement user profile picture upload/i);
+    // Initially displays 0/40 words minimum
+    expect(screen.getByText('0/40 words minimum')).toBeDefined();
+
+    const titleInput = screen.getByPlaceholderText(/Describe your task title in 6-8 words/i);
     fireEvent.change(titleInput, { target: { value: VALID_TITLE } });
 
     const descInput = screen.getByPlaceholderText(/Describe acceptance criteria/i);
     fireEvent.change(descInput, { target: { value: 'Fix user profile picture upload bug.' } }); // 6 words
 
-    // Check guidance note with word count
-    expect(screen.getByText(/Detailed Scope Required:/i)).toBeDefined();
-    expect(screen.getByText(/6 \/ 40 words min/i)).toBeDefined();
+    // Dynamically updates to 6/40 words minimum
+    expect(screen.getByText('6/40 words minimum')).toBeDefined();
 
-    // Add button should be disabled
+    // Detailed Scope Required amber banner remains removed
+    expect(screen.queryByText(/Detailed Scope Required:/i)).toBeNull();
+
+    // Add button should be disabled when under 40 words
     const addButton = screen.getByRole('button', { name: /Add Task/i });
     expect(addButton.hasAttribute('disabled')).toBe(true);
+
+    // Enter 40+ words
+    fireEvent.change(descInput, { target: { value: VALID_DESC_40_WORDS } });
+    expect(screen.getByText(/\d+\/40 words minimum/i)).toBeDefined();
+    expect(addButton.hasAttribute('disabled')).toBe(false);
   });
 
   it('disables Add Task button and shows warning when task title is vague', () => {
     render(<ZohoNextDayPlanner userName="Priya Sharma" userEmail="priya@creolestudios.com" />);
 
-    const titleInput = screen.getByPlaceholderText(/Implement user profile picture upload/i);
+    const titleInput = screen.getByPlaceholderText(/Describe your task title in 6-8 words/i);
     fireEvent.change(titleInput, { target: { value: 'bug fix' } });
 
     const descInput = screen.getByPlaceholderText(/Describe acceptance criteria/i);
@@ -66,10 +79,27 @@ describe('ZohoNextDayPlanner Component', () => {
     expect(addButton.hasAttribute('disabled')).toBe(true);
   });
 
+  it('disables Add Task button and shows warning when title is generic filler or description contains keyboard-mash gibberish', () => {
+    render(<ZohoNextDayPlanner userName="Priya Sharma" userEmail="priya@creolestudios.com" />);
+
+    const titleInput = screen.getByPlaceholderText(/Describe your task title in 6-8 words/i);
+    fireEvent.change(titleInput, { target: { value: 'this is a task added for testing' } });
+
+    const descInput = screen.getByPlaceholderText(/Describe acceptance criteria/i);
+    const gibberishDesc =
+      'dsdfsfdshjhffds jhjsdfhfd jhjfjfd jsdhjdsffdj hfudjfhfd jhjsdfhfjfd jhjdsfh jhsjdhj jjhffd jjgy hhys nhhs jhh jhshshs hye tghis is priiya check for tsk DES rip dsdfsfdshjhffds jhjsdfhfd jhjfjfd jsdhjdsffdj hfudjfhfd jhjsdfhfjfd jhjdsfh jhsjdhj jjhffd jjgy hhys nhhs jhh jhshshs hye tghis is priiya check for tsk DES rip hye tgus is priya and why my task is not added nuubwyw';
+    fireEvent.change(descInput, { target: { value: gibberishDesc } });
+
+    expect(screen.getByText(/Task Title is too generic/i)).toBeDefined();
+
+    const addButton = screen.getByRole('button', { name: /Add Task/i });
+    expect(addButton.hasAttribute('disabled')).toBe(true);
+  });
+
   it('disables Add Task button when title and description are irrelevant to each other', () => {
     render(<ZohoNextDayPlanner userName="Priya Sharma" userEmail="priya@creolestudios.com" />);
 
-    const titleInput = screen.getByPlaceholderText(/Implement user profile picture upload/i);
+    const titleInput = screen.getByPlaceholderText(/Describe your task title in 6-8 words/i);
     fireEvent.change(titleInput, { target: { value: 'Refactor Stripe billing invoice calculations' } });
 
     // Description is about avatar uploads, completely irrelevant to Stripe billing
@@ -85,7 +115,7 @@ describe('ZohoNextDayPlanner Component', () => {
   it('enables Add Task button when title is specific, description has 40+ words and is relevant', () => {
     render(<ZohoNextDayPlanner userName="Priya Sharma" userEmail="priya@creolestudios.com" />);
 
-    const titleInput = screen.getByPlaceholderText(/Implement user profile picture upload/i);
+    const titleInput = screen.getByPlaceholderText(/Describe your task title in 6-8 words/i);
     fireEvent.change(titleInput, { target: { value: VALID_TITLE } });
 
     const descInput = screen.getByPlaceholderText(/Describe acceptance criteria/i);
@@ -98,7 +128,7 @@ describe('ZohoNextDayPlanner Component', () => {
   it('allows user to enter valid task title and 40+ word description, and add task to planned list', () => {
     render(<ZohoNextDayPlanner userName="Priya Sharma" userEmail="priya@creolestudios.com" />);
 
-    const input = screen.getByPlaceholderText(/Implement user profile picture upload/i);
+    const input = screen.getByPlaceholderText(/Describe your task title in 6-8 words/i);
     fireEvent.change(input, { target: { value: VALID_TITLE } });
 
     const descInput = screen.getByPlaceholderText(/Describe acceptance criteria/i);
@@ -120,7 +150,7 @@ describe('ZohoNextDayPlanner Component', () => {
     render(<ZohoNextDayPlanner userName="Krunal Patel" userEmail="krunal@creolestudios.com" />);
 
     // Add a task first with valid fields
-    const input = screen.getByPlaceholderText(/Implement user profile picture upload/i);
+    const input = screen.getByPlaceholderText(/Describe your task title in 6-8 words/i);
     fireEvent.change(input, { target: { value: VALID_DB_TITLE } });
     const descInput = screen.getByPlaceholderText(/Describe acceptance criteria/i);
     fireEvent.change(descInput, { target: { value: VALID_DB_DESC_40_WORDS } });
@@ -143,23 +173,23 @@ describe('ZohoNextDayPlanner Component', () => {
     fireEvent.click(toggleBtn);
 
     // Form inputs should not be visible when collapsed
-    expect(screen.queryByPlaceholderText(/Implement user profile picture upload/i)).toBeNull();
+    expect(screen.queryByPlaceholderText(/Describe your task title in 6-8 words/i)).toBeNull();
 
     const expandBtn = screen.getByLabelText(/Expand planner/i);
     fireEvent.click(expandBtn);
 
     // Form inputs should be visible again
-    expect(screen.getByPlaceholderText(/Implement user profile picture upload/i)).toBeDefined();
+    expect(screen.getByPlaceholderText(/Describe your task title in 6-8 words/i)).toBeDefined();
   });
 
-  it('allows user to search and select a project in project dropdown', () => {
+  it('allows user to search and select a project in project dropdown without search icon on the trigger button', () => {
     render(<ZohoNextDayPlanner userName="Priya Sharma" userEmail="priya@creolestudios.com" />);
 
-    // Click project dropdown button
+    // Click project dropdown button (which has no search icon on trigger)
     const projectBtn = screen.getByLabelText(/Select target project/i);
     fireEvent.click(projectBtn);
 
-    // Search input should be visible
+    // Search input inside the dropdown menu should be visible and functional
     const searchInput = screen.getByPlaceholderText(/Search project.../i);
     expect(searchInput).toBeDefined();
 
@@ -176,7 +206,7 @@ describe('ZohoNextDayPlanner Component', () => {
     render(<ZohoNextDayPlanner userName="Priya Sharma" userEmail="priya@creolestudios.com" />);
 
     // Add a task first
-    const input = screen.getByPlaceholderText(/Implement user profile picture upload/i);
+    const input = screen.getByPlaceholderText(/Describe your task title in 6-8 words/i);
     fireEvent.change(input, { target: { value: VALID_TITLE } });
     const descInput = screen.getByPlaceholderText(/Describe acceptance criteria/i);
     fireEvent.change(descInput, { target: { value: VALID_DESC_40_WORDS } });
@@ -204,7 +234,7 @@ describe('ZohoNextDayPlanner Component', () => {
 
     // Change title and hours
     const updatedTitle = 'Update avatar endpoint and user profile picture upload logic';
-    fireEvent.change(screen.getByPlaceholderText(/Implement user profile picture upload/i), {
+    fireEvent.change(screen.getByPlaceholderText(/Describe your task title in 6-8 words/i), {
       target: { value: updatedTitle },
     });
     const hoursInput = screen.getByLabelText(/Planned duration/i);
@@ -218,8 +248,11 @@ describe('ZohoNextDayPlanner Component', () => {
     expect(screen.queryByText(VALID_TITLE)).toBeNull();
     expect(screen.getByRole('button', { name: /Add Task/i })).toBeDefined();
 
-    // Verify task list portion does not contain any edit buttons (strictly read-only)
-    expect(screen.queryByRole('button', { name: /Edit task/i })).toBeNull();
+    // Verify task list portion contains an Edit task button and clicking it loads into form
+    const editTaskBtn = screen.getByRole('button', { name: new RegExp(`Edit task ${updatedTitle}`, 'i') });
+    expect(editTaskBtn).toBeDefined();
+    fireEvent.click(editTaskBtn);
+    expect(screen.getByRole('button', { name: /Update Task/i })).toBeDefined();
   });
 
   it('allows user to click Bullet List button to insert bullet point in description', () => {
@@ -232,10 +265,54 @@ describe('ZohoNextDayPlanner Component', () => {
     expect(descTextarea.value).toContain('• ');
   });
 
+  it('preserves and auto-adds new bullet point when pressing Enter in description', () => {
+    render(<ZohoNextDayPlanner userName="Srushti Amin" userEmail="srushti@creolestudios.com" />);
+
+    const descTextarea = screen.getByPlaceholderText(/Describe acceptance criteria/i) as HTMLTextAreaElement;
+    descTextarea.value = '• Acceptance criteria step one';
+    descTextarea.selectionStart = descTextarea.value.length;
+    descTextarea.selectionEnd = descTextarea.value.length;
+
+    fireEvent.keyDown(descTextarea, { key: 'Enter' });
+
+    expect(descTextarea.value).toBe('• Acceptance criteria step one\n• ');
+  });
+
+  it('increments and decrements hours by 1 hour with stepper buttons, clamped at max 4 hours', () => {
+    render(<ZohoNextDayPlanner userName="Test User" userEmail="test@creolestudios.com" />);
+
+    const hoursInput = screen.getByLabelText(/Planned duration/i) as HTMLInputElement;
+    const incBtn = screen.getByLabelText(/Add 1 hour/i);
+    const decBtn = screen.getByLabelText(/Decrease 1 hour/i);
+
+    // Default value is 04:00 (which is the maximum 4h)
+    expect(hoursInput.value).toBe('04:00');
+
+    // Clicking decrease subtracts 1 hour -> 03:00
+    fireEvent.click(decBtn);
+    expect(hoursInput.value).toBe('03:00');
+
+    // Decreasing again -> 02:00
+    fireEvent.click(decBtn);
+    expect(hoursInput.value).toBe('02:00');
+
+    // Increasing by 1 hour -> 03:00
+    fireEvent.click(incBtn);
+    expect(hoursInput.value).toBe('03:00');
+
+    // Increasing to 4 hours -> 04:00
+    fireEvent.click(incBtn);
+    expect(hoursInput.value).toBe('04:00');
+
+    // Increasing when at 4 hours should be disabled or stay capped at 04:00
+    fireEvent.click(incBtn);
+    expect(hoursInput.value).toBe('04:00');
+  });
+
   it('opens task details modal card on click and closes when clicking cross X', () => {
     render(<ZohoNextDayPlanner userName="Srushti Amin" userEmail="srushti@creolestudios.com" />);
 
-    const input = screen.getByPlaceholderText(/Implement user profile picture upload/i);
+    const input = screen.getByPlaceholderText(/Describe your task title in 6-8 words/i);
     fireEvent.change(input, { target: { value: VALID_DB_TITLE } });
     const descInput = screen.getByPlaceholderText(/Describe acceptance criteria/i);
     fireEvent.change(descInput, { target: { value: VALID_DB_DESC_40_WORDS } });
@@ -259,7 +336,7 @@ describe('ZohoNextDayPlanner Component', () => {
   it('allows user to enter flexible durations from 1 min to 4 hrs (e.g. 15m, 1m, 1.5, 4h)', () => {
     render(<ZohoNextDayPlanner userName="Akash Jakhaniya" userEmail="akash@creolestudios.com" />);
 
-    const titleInput = screen.getByPlaceholderText(/Implement user profile picture upload/i);
+    const titleInput = screen.getByPlaceholderText(/Describe your task title in 6-8 words/i);
     const descInput = screen.getByPlaceholderText(/Describe acceptance criteria/i);
     const hoursInput = screen.getByLabelText(/Planned duration/i);
     const addButton = screen.getByRole('button', { name: /Add Task/i });
@@ -269,8 +346,6 @@ describe('ZohoNextDayPlanner Component', () => {
     fireEvent.change(descInput, { target: { value: VALID_DESC_40_WORDS } });
     fireEvent.change(hoursInput, { target: { value: '15m' } });
 
-    // Header badge reflects 0:15 hrs
-    expect(screen.getByText(/0:15 hrs \(0\.25h\)/i)).toBeDefined();
     expect(addButton.hasAttribute('disabled')).toBe(false);
     fireEvent.click(addButton);
 
@@ -281,7 +356,7 @@ describe('ZohoNextDayPlanner Component', () => {
     fireEvent.change(titleInput, { target: { value: VALID_DB_TITLE } });
     fireEvent.change(descInput, { target: { value: VALID_DB_DESC_40_WORDS } });
     fireEvent.change(hoursInput, { target: { value: '1m' } });
-    expect(screen.getByText(/0:01 hrs \(0\.02h\)/i)).toBeDefined();
+    expect(addButton.hasAttribute('disabled')).toBe(false);
     fireEvent.click(addButton);
     expect(screen.getAllByText('0:01 hrs').length).toBeGreaterThanOrEqual(1);
 
@@ -289,7 +364,7 @@ describe('ZohoNextDayPlanner Component', () => {
     fireEvent.change(titleInput, { target: { value: 'Refactor analytics aggregate calculation routines' } });
     fireEvent.change(descInput, { target: { value: VALID_DESC_40_WORDS } });
     fireEvent.change(hoursInput, { target: { value: '01:30' } });
-    expect(screen.getByText(/1:30 hrs \(1\.5h\)/i)).toBeDefined();
+    expect(addButton.hasAttribute('disabled')).toBe(false);
     fireEvent.click(addButton);
     expect(screen.getAllByText('1:30 hrs').length).toBeGreaterThanOrEqual(1);
 
@@ -321,5 +396,54 @@ describe('ZohoNextDayPlanner Component', () => {
     const refreshBtn = screen.getByRole('button', { name: /Refresh/i });
     expect(refreshBtn).toBeDefined();
     fireEvent.click(refreshBtn);
+  });
+
+  it('correctly reads stored tasks using getLocalTasksForDate across email and default keys', () => {
+    const testDate = '2026-11-25';
+    const mockTasks = [
+      {
+        id: 'task_persisted_1',
+        projectName: 'Creole Knowledge Portal',
+        taskTitle: 'Persisted Architecture Task',
+        plannedHours: 4,
+        description: 'Detailed description with technical keywords.',
+        createdAt: '2026-11-24T10:00:00.000Z',
+        targetDate: testDate,
+      },
+    ];
+
+    // Case 1: stored under specific email
+    localStorage.setItem(`ckp_planned_tasks_${testDate}_priya@creolestudios.com`, JSON.stringify(mockTasks));
+    const loadedByEmail = getLocalTasksForDate(testDate, 'priya@creolestudios.com');
+    expect(loadedByEmail).toHaveLength(1);
+    expect(loadedByEmail[0].taskTitle).toBe('Persisted Architecture Task');
+
+    // Case 2: stored under default key, retrieved when email is empty initially on page refresh
+    localStorage.removeItem(`ckp_planned_tasks_${testDate}_priya@creolestudios.com`);
+    localStorage.setItem(`ckp_planned_tasks_${testDate}_default`, JSON.stringify(mockTasks));
+    const loadedByDefault = getLocalTasksForDate(testDate, '');
+    expect(loadedByDefault).toHaveLength(1);
+    expect(loadedByDefault[0].taskTitle).toBe('Persisted Architecture Task');
+  });
+
+  it('restores planned tasks on mount / page refresh from storage', () => {
+    const targetDateStr = getNextWorkingDayIST().dateStr;
+
+    const savedTasks = [
+      {
+        id: 'task_persisted_refresh',
+        projectName: 'Creole Knowledge Portal',
+        taskTitle: 'Refreshed Page Persisted Task',
+        plannedHours: 3.5,
+        description: 'Comprehensive integration test for page refresh persistence with technical keywords.',
+        createdAt: new Date().toISOString(),
+        targetDate: targetDateStr,
+      },
+    ];
+    localStorage.setItem(`ckp_planned_tasks_${targetDateStr}_default`, JSON.stringify(savedTasks));
+
+    render(<ZohoNextDayPlanner userName="Priya Sharma" userEmail="" />);
+    expect(screen.getByText('Refreshed Page Persisted Task')).toBeDefined();
+    expect(screen.getAllByText(/3:30 hrs/i).length).toBeGreaterThan(0);
   });
 });
