@@ -72,16 +72,14 @@ When an authenticated administrator logs into the portal, navigating to `/admin/
 ├─────────────────────────────────┼────────────────────────────────────────────────────────┤
 │  MENU                           │                                                        │
 │  [🌐] Blog Sources              │  ACTIVE TAB WORKSPACE                                  │
-│  [👥] Users                     │  (Renders Blog Sources / Users / Submissions /        │
-│  [🛡] Submissions               │   AI Interview Manager depending on selection)         │
-│  [☁] AI Interview               │                                                        │
-│                                 │                                                        │
-│  [📄] Interview Reports         │                                                        │
+│  [👥] Users                     │  (Renders Blog Sources / Users / Interview             │
+│  [☁] Interview                  │   [AI Interview | Interview Reports] / Zoho Evaluation)│
+│  [✨] Zoho Evaluation           │                                                        │
 │  ------------------------------ │                                                        │
-│  [🏠] User Dashboard            │                                                        │
 │  [⎋] Sign Out                   │                                                        │
 └─────────────────────────────────┴────────────────────────────────────────────────────────┘
 ```
+*(Note: The `Submissions` moderation tab is hidden from the Admin Console navigation; blog moderation remains available via `/dashboard/gatekeeper`.)*
 
 The sidebar provides instantaneous switching across administrative domains without full page reloads.
 

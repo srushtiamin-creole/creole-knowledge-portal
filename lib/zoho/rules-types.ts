@@ -5,7 +5,7 @@ export interface ZohoEvaluationRulesConfig {
   // 2. Time Tolerance & Grace Buffers
   overtimeGraceMinutes: number; // default: 5 (mins over planned duration tolerated with 10/10)
   overtimeBreachDeduction: number; // default: 2.0 (points cut when overtime exceeds grace buffer)
-  earlyCompletionBufferMinutes: number; // default: 15 (mins early tolerated with 10/10)
+  earlyCompletionBufferMinutes: number; // default: 30 (mins early tolerated with 10/10)
   earlyGapDeduction: number; // default: 2.0 (points cut when completed earlier than early buffer)
   overtime30mScore: number; // default: 9.0 (score when 15m to 30m over)
   overtime60mScore: number; // default: 8.0 (score when 31m to 60m over)
@@ -32,7 +32,7 @@ export const DEFAULT_ZOHO_RULES: ZohoEvaluationRulesConfig = {
   nonQAReviewDeduction: 1.0,
   overtimeGraceMinutes: 5,
   overtimeBreachDeduction: 2.0,
-  earlyCompletionBufferMinutes: 15,
+  earlyCompletionBufferMinutes: 30,
   earlyGapDeduction: 2.0,
   overtime30mScore: 9.0,
   overtime60mScore: 8.0,

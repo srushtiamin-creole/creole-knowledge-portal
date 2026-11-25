@@ -46,8 +46,23 @@ export default function MyZohoEvaluationPage() {
 
 function MyZohoEvaluationContent() {
   const searchParams = useSearchParams();
-  const initialView = searchParams?.get('view') === 'evaluation' ? 'evaluation' : 'planner';
-  const [activeView, setActiveView] = useState<'planner' | 'evaluation'>(initialView);
+  const [activeView, setActiveView] = useState<'planner' | 'evaluation'>(() => {
+    const urlView = searchParams?.get('view');
+    if (urlView === 'evaluation' || urlView === 'planner') {
+      return urlView;
+    }
+    if (typeof window !== 'undefined') {
+      try {
+        const savedView = localStorage.getItem(ZOHO_ACTIVE_VIEW_STORAGE_KEY);
+        if (savedView === 'evaluation' || savedView === 'planner') {
+          return savedView;
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return 'planner';
+  });
   const [user, setUser] = useState<Pick<SupabaseUser, 'id' | 'email'> | null>(null);
   const [profile, setProfile] = useState<UserProfileSchema | null>(null);
   const [data, setData] = useState<ZohoUserSummary | null>(null);
@@ -71,7 +86,7 @@ function MyZohoEvaluationContent() {
     }
   }, []);
 
-  // Restore active view on initial mount if saved in localStorage and not explicitly in URL
+  // Sync active view URL on initial mount if saved in localStorage and not explicitly in URL
   useEffect(() => {
     try {
       if (typeof window !== 'undefined') {
@@ -81,7 +96,6 @@ function MyZohoEvaluationContent() {
         } else {
           const savedView = localStorage.getItem(ZOHO_ACTIVE_VIEW_STORAGE_KEY);
           if (savedView === 'evaluation' || savedView === 'planner') {
-            setActiveView(savedView);
             const url = new URL(window.location.href);
             url.searchParams.set('view', savedView);
             window.history.replaceState(null, '', url.pathname + url.search);

@@ -15,6 +15,10 @@ import {
   TaskEvaluationResult,
 } from './evaluator';
 import {
+  buildWeeklyHistoricalTasks,
+  type WeeklyRepetitionCandidate,
+} from './heuristics';
+import {
   ZohoUserSummary,
   ZohoTaskItem,
   DateFilterOptions,
@@ -193,17 +197,34 @@ export async function syncLiveZohoTasks(forceRefresh = false): Promise<{
         // Pre-load existing tasks from DB to preserve historical task_date and support incremental sync
         const { data: existingDbTasks } = await supabaseAdmin
           .from('zoho_tasks')
-          .select('zoho_task_id, task_date, last_modified_time, synced_at')
+          .select('id, zoho_task_id, zoho_project_id, project_name, task_name, task_description, task_date, created_time, sync_status, last_modified_time, synced_at')
           .eq('user_id', authUser.id);
         const existingTaskDateMap = new Map<string, string>();
         const existingTaskModMap = new Map<string, string>();
+        const weeklyCandidateMap = new Map<string, WeeklyRepetitionCandidate>();
         if (existingDbTasks) {
-          for (const edt of existingDbTasks) {
+          for (const edt of existingDbTasks as any[]) {
             if (edt.zoho_task_id && edt.task_date) {
               existingTaskDateMap.set(String(edt.zoho_task_id), edt.task_date);
             }
             if (edt.zoho_task_id && edt.last_modified_time) {
               existingTaskModMap.set(String(edt.zoho_task_id), edt.last_modified_time);
+            }
+            if (edt.task_name && !isRefreshmentTask(edt.task_name, edt.task_description)) {
+              const key = String(edt.zoho_task_id || edt.id || '');
+              if (key) {
+                weeklyCandidateMap.set(key, {
+                  id: String(edt.id || key),
+                  zohoTaskId: edt.zoho_task_id,
+                  projectId: edt.zoho_project_id,
+                  projectName: edt.project_name,
+                  taskDate: edt.task_date,
+                  createdTime: edt.created_time,
+                  syncStatus: edt.sync_status,
+                  name: edt.task_name,
+                  description: edt.task_description,
+                });
+              }
             }
           }
         }
@@ -459,6 +480,23 @@ export async function syncLiveZohoTasks(forceRefresh = false): Promise<{
               aiModelUsed: existingEval.ai_model_used || 'database-stored',
             };
           } else {
+            const currentCandidate: WeeklyRepetitionCandidate = {
+              id: taskId,
+              zohoTaskId: taskId,
+              projectId,
+              projectName,
+              taskDate: taskDateStr,
+              createdTime: raw.created_time_long ? new Date(raw.created_time_long).toISOString() : undefined,
+              name: taskName,
+              description: taskDescription,
+            };
+            if (!weeklyCandidateMap.has(taskId)) {
+              weeklyCandidateMap.set(taskId, currentCandidate);
+            }
+            const weeklyHistoricalTasks = buildWeeklyHistoricalTasks(
+              currentCandidate,
+              Array.from(weeklyCandidateMap.values())
+            );
             evalResult = await evaluateZohoTask({
               taskName,
               taskDescription,
@@ -471,6 +509,7 @@ export async function syncLiveZohoTasks(forceRefresh = false): Promise<{
               userExperienceYears: yearsOfExp,
               seniorityLevel,
               aiSubscriptions,
+              historicalTasks: weeklyHistoricalTasks,
             }, { useAi: false });
           }
 

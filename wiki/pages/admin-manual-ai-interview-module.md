@@ -52,9 +52,9 @@ The **Creole AI Interview Module** automates technical screening, language profi
 
 ## 2. Admin Access & Navigation Hub
 
-Administrators manage interviews across two interconnected interfaces:
-- **Assessment Management**: Located at `/admin/dashboard` under the **"AI Interview"** tab (`components/ai-interview-manager.tsx`). Used to create sessions, select questions, and copy candidate invite links.
-- **Reports Dashboard**: Located at `/admin/reports` and `/admin/reports/[id]` (`components/ai-interview/report-detail-view.tsx`). Used to inspect final scores, video recordings, and transcripts.
+Administrators manage interviews across two interconnected sub-tabs under the **"Interview"** tab in `/admin/dashboard`:
+- **AI Interview** (`?tab=ai-interviews`, `components/ai-interview-manager.tsx`): Used to create sessions, select questions, and copy candidate invite links.
+- **Interview Reports** (`?tab=interview-reports`, `components/ai-interview/interview-reports-list.tsx` — also accessible standalone at `/admin/reports` and detail views at `/admin/reports/[id]`): Used to inspect final scores, video recordings, and transcripts.
 
 ```
 ┌────────────────────────────────────────────────────────────────────────────────────────┐
@@ -62,10 +62,10 @@ Administrators manage interviews across two interconnected interfaces:
 ├──────────────────────────┬─────────────────────────────────────────────────────────────┤
 │  [🌐] Blog Sources       │  AI Interview Manager                                       │
 │  [👥] Users              │                                                             │
-│  [🛡] Submissions        │  [ + Create New Assessment ]   [ Candidate Sessions List ]  │
-│  [☁] AI Interview ◄───── │  ---------------------------------------------------------  │
-│                          │  Upload Resume & JD → Select Questions → Issue Magic Link   │
-│  [📄] Interview Reports  │                                                             │
+│  [☁] Interview ◄──────── │  [ + Create New Assessment ]   [ Candidate Sessions List ]  │
+│     ├─ AI Interview      │  ---------------------------------------------------------  │
+│     └─ Interview Reports │  Upload Resume & JD → Select Questions → Issue Magic Link   │
+│  [✨] Zoho Evaluation    │                                                             │
 └──────────────────────────┴─────────────────────────────────────────────────────────────┘
 ```
 
@@ -73,7 +73,7 @@ Administrators manage interviews across two interconnected interfaces:
 
 ## 3. Step 1: Creating a Candidate Assessment (`AIInterviewManager`)
 
-Navigating to `/admin/dashboard` and selecting the **"AI Interview"** tab presents the creation panel:
+Navigating to `/admin/dashboard` and selecting the **"Interview"** tab → **"AI Interview"** sub-tab presents the creation panel:
 
 ### 1. Candidate Information & Zoho Recruit Linking
 - **Candidate Name**: e.g., `Jane Doe`.

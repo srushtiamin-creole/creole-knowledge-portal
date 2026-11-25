@@ -73,14 +73,14 @@ describe('Zoho Evaluator Service', () => {
       expect(generateContentMock).toHaveBeenCalled();
     });
 
-    it('evaluates task with early completion exceeding 10m gap and penalizes score', async () => {
+    it('evaluates task with early completion exceeding 30m gap and penalizes score', async () => {
       delete process.env.GEMINI_API_KEY; // test rule-based fallback
       const result = await evaluateZohoTask({
         taskName: 'API Endpoint integration',
         taskDescription: 'Create REST endpoints',
         projectName: 'CKP',
         plannedMinutes: 240, // 4 hours
-        actualMinutes: 210,  // 3:30 (30 mins early, 20m beyond 10m buffer)
+        actualMinutes: 195,  // 3:15 (45 mins early, 15m beyond 30m buffer)
         zohoStatus: 'QA Review',
         isQAReview: true,
         comments: ['Done'],

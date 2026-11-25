@@ -832,5 +832,78 @@ describe('Planned Task Sync Engine (Option B: Single Table & 4-Tier Hierarchy)',
       // Verify no task was created loosely under main-task-w47
       expect(createSpy).not.toHaveBeenCalled();
     });
+
+    it('converts decimal planned_hours like 1.25 (1:15) to 01:15 duration/work and 1:15 owner_work in Zoho', async () => {
+      const mockQueuedTasks = [
+        {
+          id: 'task-uuid-115',
+          user_id: 'user-srushti-id',
+          zoho_project_id: 'proj-101',
+          project_name: 'CKP',
+          task_name: 'Audit Duration Sync',
+          task_description: 'Ensure 1:15 planned duration syncs accurately to Zoho.',
+          planned_hours: 1.25,
+          task_date: '2026-11-26',
+          sync_status: 'queued',
+        },
+      ];
+
+      const supabaseMock = await import('../supabase/admin');
+      (supabaseMock.supabaseAdmin.from as any).mockImplementation((table: string) => {
+        if (table === 'zoho_tasks') {
+          return {
+            select: vi.fn().mockReturnThis(),
+            eq: vi.fn().mockReturnThis(),
+            update: vi.fn().mockReturnThis(),
+            then: (resolve: any) => resolve({ data: mockQueuedTasks, error: null }),
+          };
+        }
+        if (table === 'zoho_user_mappings') {
+          return {
+            select: vi.fn().mockReturnThis(),
+            eq: vi.fn().mockReturnThis(),
+            single: vi.fn().mockResolvedValue({
+              data: { zoho_user_id: 'zoho-srushti-99', zoho_user_email: 'srushti.amin@creolestudios.com' },
+              error: null,
+            }),
+          };
+        }
+        return {
+          select: vi.fn().mockReturnThis(),
+          eq: vi.fn().mockReturnThis(),
+          single: vi.fn().mockResolvedValue({ data: null, error: null }),
+          then: (resolve: any) => resolve({ data: [], error: null }),
+        };
+      });
+
+      vi.spyOn(client, 'getZohoAccessToken').mockResolvedValue('mock-token');
+      vi.spyOn(client, 'fetchZohoProjectTasks').mockResolvedValue([
+        {
+          id: 'main-task-w47',
+          id_string: 'main-task-w47',
+          name: 'W47 - CKP - 40 hours (Srushti 40)',
+        },
+      ]);
+      vi.spyOn(client, 'fetchZohoTaskSubtasks').mockResolvedValue([
+        { id: 'sub-place', id_string: 'sub-place', name: 'Week 47 - Placeholder Task' },
+        { id: 'sub-srushti', id_string: 'sub-srushti', name: 'Srushti 40' },
+      ]);
+
+      const createSpy = vi.spyOn(client, 'createZohoTask').mockResolvedValue({
+        success: true,
+        taskId: 'zoho-task-115',
+        link: 'https://projects.zoho.in/task/115',
+      });
+
+      const result = await syncQueuedPlannedTasks('2026-11-26', { dryRun: false });
+
+      expect(result.syncedCount).toBe(1);
+      const workTaskCall = createSpy.mock.calls.find((c) => c[3].name.includes('Audit Duration Sync'));
+      expect(workTaskCall).toBeDefined();
+      expect(workTaskCall![3].name).toBe('Audit Duration Sync [1:15 hrs]');
+      expect(workTaskCall![3].duration).toBe('01:15');
+      expect(workTaskCall![3].work).toBe('01:15');
+      expect(workTaskCall![3].owner_work).toBe(JSON.stringify([{ user_id: 'zoho-srushti-99', working_hours: '1:15' }]));
+    });
   });
 });

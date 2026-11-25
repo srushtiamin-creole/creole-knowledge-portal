@@ -786,5 +786,34 @@ Administrators have granular, selective control over daily evaluation emails dir
      - Ingestion preserves exact `H.MM` strings in `actualHours` and `plannedHours` and supplies accurate `actualMinutes` directly to downstream consumers.
    - **Component Rendering**:
      - Modals and task cards (`ZohoDailyEvaluationModal`, `ZohoTaskCard`, `ZohoTaskModal`) aggregate and display exact logged times matching Zoho Projects.
+- `ZohoDailyEvaluationModal` displays an interactive **Task Details** panel in place of legacy bulleted accomplishment/improvement lists, allowing administrators and developers to inspect task descriptions, status, clock time, and progress comments directly.
 
 
+
+
+### 12.11 Overall Performance Report Modal Redesign & Multi-Page PDF Printing (`ZohoWeeklyEvaluationModal`)
+1. **Header Normalization & CKP Portal Onboarding Date**:
+   - Replaced the top weekly period date badge with an authoritative **`CKP Onboarded: [Date]`** tag, pulling the user's actual CKP Portal registration date (`user_profiles.created_at` or `auth.users.created_at`).
+   - Modal title renamed from `Weekly Performance & Evaluation Report (Cumulative)` to **`Overall Performance`**.
+   - Removed legacy subtitle text.
+2. **6-Tier Canonical Zoho Status Scorecard**:
+   - Replaced fixed status cards with the 6 canonical Zoho statuses:
+     - 🟣 **Backlog**: Tasks queued or pending sprint allocation.
+     - 🟡 **In Progress**: Active development tickets.
+     - 🔵 **In QA Review**: Tickets undergoing quality assurance or code review.
+     - 🟢 **Completed**: Closed/completed deliverables.
+     - 🔴 **Delay & Incomplete**: Tickets delayed past allowable buffer limits.
+     - 🟠 **Delayed due to client**: Tickets blocked awaiting external client sign-off or feedback.
+   - Interactive: Clicking any card opens a dedicated popup dialog filtering tasks strictly by that Zoho status.
+   - Removed cumulative progress and repetitive rate subtitle bar.
+3. **Dynamic One-Paragraph Till-Date Performance Summary (`generateSimpleTillDateSummary`)**:
+   - Synthesizes an executive summary into **one single concise, natural paragraph** in simple, everyday language.
+   - **Zero Stat Repetition**: Does not repeat counts or statistics already visible on the status cards above (e.g. no "completed 129 tasks" or "(58 delayed tasks past buffer limits)").
+   - **Dynamic Per User**: Analyzes weekly trends across all recorded weeks to pinpoint the specific area where the user is constantly lacking (schedule overruns, external client blockers, scope repetition, or sparse task logging) and couples it with straightforward, actionable advice.
+4. **Weekly Performance Breakdown Table with 10-Week Pagination**:
+   - Features clean pagination displaying 10 weeks per page with intuitive `Previous`, `Next`, and page numbers.
+   - Shows Week Number & ISO date period, Actual vs. Planned hours logged, Status badge breakdown, and Authoritative weekly score (`/ 100`).
+5. **Full Multi-Page PDF Printing**:
+   - Added global `@media print` rules setting container styles to `position: static`, `overflow: visible`, and `max-height: none`.
+   - Action buttons (`Print / PDF`, `X`, `Close Report`) and pagination controls are hidden during print (`print:hidden`, `print-hide`).
+   - Automatically renders all weeks during print execution, ensuring browsers paginate the complete report across multiple pages without scroll cropping.

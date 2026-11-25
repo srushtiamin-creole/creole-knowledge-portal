@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import React from 'react';
+import { renderToString } from 'react-dom/server';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import ZohoNextDayPlanner, { getLocalTasksForDate, getNextWorkingDayIST } from './zoho-next-day-planner';
@@ -445,5 +446,78 @@ describe('ZohoNextDayPlanner Component', () => {
     render(<ZohoNextDayPlanner userName="Priya Sharma" userEmail="" />);
     expect(screen.getByText('Refreshed Page Persisted Task')).toBeDefined();
     expect(screen.getAllByText(/3:30 hrs/i).length).toBeGreaterThan(0);
+  });
+
+  it('keeps initial render free of localStorage-only task toolbar to prevent SSR hydration mismatch', () => {
+    const targetDateStr = getNextWorkingDayIST().dateStr;
+    localStorage.setItem(
+      `ckp_planned_tasks_${targetDateStr}_default`,
+      JSON.stringify([
+        {
+          id: 'task_ssr_1',
+          projectName: 'Creole Knowledge Portal',
+          taskTitle: 'SSR Hydration Safety Task',
+          plannedHours: 2,
+          description: 'Verify initial render matches server HTML before effect hydration.',
+          createdAt: new Date().toISOString(),
+          targetDate: targetDateStr,
+        },
+      ])
+    );
+
+    const initialHtml = renderToString(<ZohoNextDayPlanner userName="Priya Sharma" userEmail="" />);
+    expect(initialHtml).not.toContain('Select Task to Edit');
+    expect(initialHtml).not.toContain('SSR Hydration Safety Task');
+  });
+
+  it('displays 3:15 hrs on both task card and total planned when 03:15 is added', () => {
+    const fetchSpy = vi.spyOn(global, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({ projects: [], tasks: [] }),
+    } as any);
+
+    render(<ZohoNextDayPlanner userName="Priya Sharma" userEmail="priya@creolestudios.com" />);
+
+    const titleInput = screen.getByPlaceholderText(/Describe your task title in 6-8 words/i);
+    fireEvent.change(titleInput, { target: { value: VALID_TITLE } });
+
+    const descInput = screen.getByPlaceholderText(/Describe acceptance criteria/i);
+    fireEvent.change(descInput, { target: { value: VALID_DESC_40_WORDS } });
+
+    const hoursInput = screen.getByLabelText(/Planned duration/i);
+    fireEvent.change(hoursInput, { target: { value: '03:15' } });
+
+    const addButton = screen.getByRole('button', { name: /Add Task/i });
+    fireEvent.click(addButton);
+
+    expect(screen.getAllByText('3:15 hrs').length).toBe(2);
+    expect(screen.queryByText('3:25 hrs')).toBeNull();
+
+    const postCall = fetchSpy.mock.calls.find(
+      ([url, init]) => String(url).includes('/api/user/zoho/planned-tasks') && (init as any)?.method === 'POST'
+    );
+    expect(postCall).toBeDefined();
+    expect(JSON.parse(String((postCall![1] as any).body)).plannedHours).toBe('03:15');
+
+    fetchSpy.mockRestore();
+  });
+
+  it('displays clock format (3:39 hrs) instead of decimal (3.65h) inside Select Task to Edit dropdown', () => {
+    render(<ZohoNextDayPlanner userName="Priya Sharma" userEmail="priya@creolestudios.com" />);
+
+    fireEvent.change(screen.getByPlaceholderText(/Describe your task title in 6-8 words/i), {
+      target: { value: VALID_TITLE },
+    });
+    fireEvent.change(screen.getByPlaceholderText(/Describe acceptance criteria/i), {
+      target: { value: VALID_DESC_40_WORDS },
+    });
+    fireEvent.change(screen.getByLabelText(/Planned duration/i), {
+      target: { value: '03:39' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Add Task/i }));
+
+    fireEvent.click(screen.getByLabelText(/Select task to edit/i));
+    expect(screen.getAllByText('3:39 hrs').length).toBe(3);
+    expect(screen.queryByText('3.65h')).toBeNull();
   });
 });

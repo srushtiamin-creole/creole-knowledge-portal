@@ -9,6 +9,7 @@ ALTER TABLE public.zoho_tasks
     ALTER COLUMN zoho_task_id DROP NOT NULL;
 
 ALTER TABLE public.zoho_tasks 
+ALTER TABLE public.zoho_tasks 
     ALTER COLUMN zoho_link DROP NOT NULL;
 
 -- 2. Add sync_status and container reference columns

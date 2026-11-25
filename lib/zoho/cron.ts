@@ -13,6 +13,11 @@ import {
   extractPlannedMinutesFromTask,
 } from './client';
 import { evaluateZohoTask } from './evaluator';
+import {
+  buildWeeklyHistoricalTasks,
+  getRollingWeekStartDate,
+  type WeeklyRepetitionCandidate,
+} from './heuristics';
 import { formatDateYYYYMMDD, formatUserName, isRefreshmentTask } from './service';
 import { syncQueuedPlannedTasks } from './planned-task-sync';
 import { sendDailyEvaluationEmail, sendDailyDigestEmail } from '../email/service';
@@ -297,6 +302,78 @@ export async function runDailyZohoEvaluationCron(
       }
       const rawTasks = Array.from(taskMap.values());
 
+      // Collect rolling 7-day weekly tasks for this user (DB history + live Zoho tasks) for weekly repetition checking
+      const weeklyStartStr = getRollingWeekStartDate(targetDate);
+      const weeklyCandidateMap = new Map<string, WeeklyRepetitionCandidate>();
+      try {
+        const weeklyQuery = supabaseAdmin.from('zoho_tasks').select('*');
+        if (
+          typeof weeklyQuery?.eq === 'function' &&
+          typeof weeklyQuery?.gte === 'function'
+        ) {
+          const weeklyRes = await weeklyQuery
+            .eq('user_id', authUser.id)
+            .gte('task_date', weeklyStartStr)
+            .lte('task_date', targetDate);
+          if (Array.isArray(weeklyRes?.data)) {
+            for (const row of weeklyRes.data) {
+              if (isRefreshmentTask(row.task_name, row.task_description)) continue;
+              const key = String(row.zoho_task_id || row.id || '');
+              if (key) {
+                weeklyCandidateMap.set(key, {
+                  id: String(row.id || key),
+                  zohoTaskId: row.zoho_task_id,
+                  projectId: row.zoho_project_id,
+                  projectName: row.project_name,
+                  taskDate: row.task_date,
+                  createdTime: row.created_time,
+                  syncStatus: row.sync_status,
+                  name: row.task_name || '',
+                  description: row.task_description,
+                });
+              }
+            }
+          }
+        }
+      } catch (histErr) {
+        console.warn(`[ZohoCron] Could not load 7-day weekly history for ${email}:`, histErr);
+      }
+
+      for (const raw of rawTasks) {
+        if (isRefreshmentTask(raw.name, raw.description)) continue;
+        const tid = String(raw.id_string || raw.id || '');
+        if (!tid) continue;
+        let candDate = '';
+        if (raw.start_date) {
+          const p = raw.start_date.split('-');
+          if (p.length === 3) {
+            candDate = p[0].length === 4 ? `${p[0]}-${p[1].padStart(2, '0')}-${p[2].padStart(2, '0')}` : `${p[2]}-${p[0].padStart(2, '0')}-${p[1].padStart(2, '0')}`;
+          }
+        } else if (raw.end_date) {
+          const p = raw.end_date.split('-');
+          if (p.length === 3) {
+            candDate = p[0].length === 4 ? `${p[0]}-${p[1].padStart(2, '0')}-${p[2].padStart(2, '0')}` : `${p[2]}-${p[0].padStart(2, '0')}-${p[1].padStart(2, '0')}`;
+          }
+        }
+        if (!candDate && raw.created_time_long) {
+          candDate = formatDateYYYYMMDD(new Date(raw.created_time_long));
+        }
+        if (!candDate) candDate = targetDate;
+        if (candDate >= weeklyStartStr && candDate <= targetDate && !weeklyCandidateMap.has(tid)) {
+          weeklyCandidateMap.set(tid, {
+            id: tid,
+            zohoTaskId: tid,
+            projectId: String(raw.project?.id_string || raw.project?.id || '0'),
+            projectName: cleanText(raw.project?.name || 'General Project'),
+            taskDate: candDate,
+            createdTime: raw.created_time_long ? new Date(raw.created_time_long).toISOString() : undefined,
+            name: cleanText(raw.name),
+            description: cleanText(raw.description || raw.name),
+          });
+        }
+      }
+      const weeklyCandidates = Array.from(weeklyCandidateMap.values());
+
       let userDoneTasks = 0;
       let userDelayedTasks = 0;
       let userQATasks = 0;
@@ -505,6 +582,19 @@ export async function runDailyZohoEvaluationCron(
 
         // GitHub PR verification avoided for now
         const prEvidence: PullRequestEvidence[] = [];
+        const weeklyHistoricalTasks = buildWeeklyHistoricalTasks(
+          {
+            id: dbTaskUuid || taskId,
+            zohoTaskId: taskId,
+            projectId,
+            projectName,
+            taskDate: taskDateStr,
+            createdTime: raw.created_time_long ? new Date(raw.created_time_long).toISOString() : undefined,
+            name: taskName,
+            description: taskDescription,
+          },
+          weeklyCandidates
+        );
 
         // Run full evaluation engine
         const evalResult = await evaluateZohoTask(
@@ -520,6 +610,7 @@ export async function runDailyZohoEvaluationCron(
             userExperienceYears: yearsOfExp,
             seniorityLevel,
             aiSubscriptions,
+            historicalTasks: weeklyHistoricalTasks,
             userEmail: email,
             userName: fullName,
             githubUsername: (profile as any)?.github_username || null,

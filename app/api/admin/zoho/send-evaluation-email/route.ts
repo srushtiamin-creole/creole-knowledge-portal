@@ -210,10 +210,15 @@ export async function POST(request: Request) {
           tasks: userEmailTasks,
         };
 
-        const result = await sendDailyEvaluationEmail(payload, seniorEmails);
+        const result = await sendDailyEvaluationEmail({
+          to: email,
+          cc: seniorEmails,
+          payload,
+          dryRun: false,
+        });
         if (result.success) {
           results.push({ userId, email, success: true });
-          successCount++;
+          sentCount++;
         } else {
           results.push({ userId, email, success: false, error: result.error });
           failedCount++;

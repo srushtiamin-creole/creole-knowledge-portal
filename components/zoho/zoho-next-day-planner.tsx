@@ -30,7 +30,6 @@ import {
   parseDurationToMinutes,
   formatMinutesToClock,
   formatMinutesToHHMM,
-  formatZohoDurationToClock,
 } from '@/lib/zoho/client';
 
 export interface PlannedTaskItem {
@@ -229,14 +228,9 @@ export default function ZohoNextDayPlanner({
   const [cutoffStatus, setCutoffStatus] = useState(() => checkCutoffStatus(nextWorkingDay.dateStr));
 
   const [isExpanded, setIsExpanded] = useState(true);
-  const [tasks, setTasks] = useState<PlannedTaskItem[]>(() => {
-    if (typeof window === 'undefined') return [];
-    try {
-      return getLocalTasksForDate(nextWorkingDay.dateStr, userEmail);
-    } catch {
-      return [];
-    }
-  });
+  // Start empty during SSR/hydration so server and initial client HTML match;
+  // loadTasks() in useEffect immediately hydrates from localStorage after mount.
+  const [tasks, setTasks] = useState<PlannedTaskItem[]>([]);
   const [projectOptions, setProjectOptions] = useState<ProjectOption[]>(DEFAULT_PROJECT_OPTIONS);
   const [loadingProjects, setLoadingProjects] = useState(false);
   const [projectName, setProjectName] = useState(DEFAULT_PROJECT_OPTIONS[0].name);
@@ -679,7 +673,7 @@ export default function ZohoNextDayPlanner({
             zohoProjectId: selectedProjObj?.id || 'ckp_main',
             taskName: taskTitle.trim(),
             taskDescription: description.trim(),
-            plannedHours: parsedDuration.decimalHours,
+            plannedHours: formatMinutesToHHMM(parsedDuration.totalMinutes),
             targetDate: nextWorkingDay.dateStr,
             userEmail: userEmail || undefined,
           }),
@@ -721,7 +715,7 @@ export default function ZohoNextDayPlanner({
           zohoProjectId: selectedProjObj?.id || 'ckp_main',
           taskName: newTask.taskTitle,
           taskDescription: newTask.description,
-          plannedHours: newTask.plannedHours,
+          plannedHours: formatMinutesToHHMM(parsedDuration.totalMinutes),
           targetDate: newTask.targetDate,
           userEmail: userEmail || undefined,
         }),
@@ -901,8 +895,8 @@ export default function ZohoNextDayPlanner({
                                   {t.projectName}
                                 </span>
                               </div>
-                              <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-zinc-200 dark:bg-zinc-700 text-zinc-700 dark:text-zinc-300 shrink-0">
-                                {t.plannedHours}h
+                              <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-zinc-200 dark:bg-zinc-700 text-zinc-700 dark:text-zinc-300 shrink-0 tabular-nums">
+                                {formatMinutesToClock(Math.round(t.plannedHours * 60))} hrs
                               </span>
                             </button>
                           ))
@@ -1280,7 +1274,7 @@ export default function ZohoNextDayPlanner({
 
                     <div className="flex items-center gap-3 shrink-0">
                       <span className="text-xs font-black px-2.5 py-1 rounded-xl bg-teal-500/10 text-teal-700 dark:text-teal-300 tabular-nums">
-                        {formatZohoDurationToClock(item.plannedHours)} hrs
+                        {formatMinutesToClock(Math.round(item.plannedHours * 60))} hrs
                       </span>
 
                       {!cutoffStatus.isLocked && (
@@ -1348,7 +1342,7 @@ export default function ZohoNextDayPlanner({
                     {viewingTask.projectName}
                   </span>
                   <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-zinc-800 text-zinc-300">
-                    {formatZohoDurationToClock(viewingTask.plannedHours)} hrs
+                    {formatMinutesToClock(Math.round(viewingTask.plannedHours * 60))} hrs
                   </span>
                 </div>
                 <h3 className="text-sm sm:text-base font-bold text-white break-words">

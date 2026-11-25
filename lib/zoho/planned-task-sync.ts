@@ -6,9 +6,8 @@ import {
   fetchZohoPortalUsers,
   fetchZohoPortalProjects,
   createZohoTask,
-  formatZohoDurationToClock,
+  formatMinutesToClock,
   formatMinutesToHHMM,
-  parseDurationToMinutes,
 } from './client';
 
 export interface PlannedTaskSyncResult {
@@ -854,8 +853,8 @@ export async function syncQueuedPlannedTasks(
       // 3.3 Create Level 4 Work Task in Zoho Projects under the Level 3 User Subtask
       // Note: start_date and end_date are intentionally omitted so they remain unset ("-") in Zoho Projects
       const hoursNum = Number(task.planned_hours) || 4;
-      const formattedClock = formatZohoDurationToClock(task.planned_hours);
-      const totalMinutes = parseDurationToMinutes(task.planned_hours);
+      const totalMinutes = Math.round(hoursNum * 60);
+      const formattedClock = formatMinutesToClock(totalMinutes);
       const formattedHHMM = formatMinutesToHHMM(totalMinutes);
       const durationLabel =
         hoursNum % 1 === 0 || (hoursNum * 10) % 1 === 0

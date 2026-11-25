@@ -192,13 +192,17 @@ describe('MyZohoEvaluationPage (User Portal Screen)', () => {
 
     // Modal opens with evaluation details
     await waitFor(() => {
-      expect(screen.getByText('Performance Evaluation')).toBeDefined();
+      expect(screen.getByText('Evaluation')).toBeDefined();
     });
 
-    expect(screen.getByText('Time Spent')).toBeDefined();
-    expect(screen.getByText('Score')).toBeDefined();
-    expect(screen.queryByText('Tolerance Status')).toBeNull();
-    expect(screen.queryByText('Work Status')).toBeNull();
+    expect(screen.getByText(/Planned Time:/i)).toBeDefined();
+    expect(screen.getByText(/Time Spent:/i)).toBeDefined();
+    expect(screen.getByText('Work Match')).toBeDefined();
+    expect(screen.getByText('Time Logged')).toBeDefined();
+    expect(screen.getByText('Complexity')).toBeDefined();
+    expect(screen.getByText('Repetition')).toBeDefined();
+    expect(screen.queryByText('Performance Evaluation')).toBeNull();
+    expect(screen.queryByText('Performance Evaluation & Actionable Insights')).toBeNull();
 
     // CRITICAL USER REQUIREMENT: In popup remove task link for zoho in user
     expect(screen.queryByText('Open in Zoho')).toBeNull();

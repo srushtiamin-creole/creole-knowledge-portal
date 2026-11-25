@@ -46,6 +46,7 @@ export interface TaskEvaluationResult {
   isRepetitive: boolean;
   repetitionSimilarityPct: number;
   matchedTaskId: string | null;
+  matchedTaskName?: string | null;
   workMatchFeedback?: string;
   summaryFeedback: string;
   whereLacked?: string;
@@ -57,6 +58,15 @@ export interface TaskEvaluationResult {
   improvements: string[];
   aiModelUsed: string;
   prEvidence?: PullRequestEvidence[];
+  scoringWeights?: {
+    workMatchWeight: number;
+    timeAdherenceWeight: number;
+    complexityWeight: number;
+    repetitionWeight: number;
+    overtimeGraceMinutes?: number;
+    earlyCompletionBufferMinutes?: number;
+    nonQAReviewDeduction?: number;
+  };
 }
 
 export interface DayEvaluationSummary {
@@ -247,6 +257,7 @@ function generateHeuristicEvaluation(
     isRepetitive: repetition.isRepetitive,
     repetitionSimilarityPct: repetition.similarityPct,
     matchedTaskId: repetition.matchedTaskId,
+    matchedTaskName: repetition.matchedTaskName || null,
     workMatchFeedback: workMatch.explanation,
     summaryFeedback: dynamicSummary.performanceSummary,
     whereLacked: dynamicSummary.whereLacked,
@@ -322,13 +333,13 @@ EVALUATION CRITERIA:
    - If comments clearly substantiate the work completed with detailed technical context, award a high score (8.5 - 10.0).
    - If comments are missing, score is strictly 0.0.
    - Privacy Rule for "40–50 words": DO NOT mention the word count or '40–50 words' anywhere in the performance summary, whereLacked, or workMatchFeedback. ONLY provide the 40–50 words coaching in the improvements/to-work-on points.
-2. Time Tolerance (Buffer: +5 mins overtime, -15 mins early):
+2. Time Tolerance (Buffer: +${activeRules.overtimeGraceMinutes} mins overtime, -${activeRules.earlyCompletionBufferMinutes} mins early):
    - Planned: ${input.plannedMinutes} mins. Actual: ${input.actualMinutes} mins.
    - Variance: ${timeAdherence.timeVarianceMinutes} mins (${timeAdherence.assessmentLabel}).
    - Rule:
      * If actual time is 0 (unlogged in Zoho Projects), Time Adherence score MUST be 0.0 and labeled NOT_LOGGED.
-     * If actual time is within +5 mins overtime or down to -15 mins early (e.g. 4h planned: 3h 45m to 4h 05m), score is 10/10.
-     * Overrun beyond +5 mins or early completion gap beyond -15 mins negatively affects score.
+     * If actual time is within +${activeRules.overtimeGraceMinutes} mins overtime or down to -${activeRules.earlyCompletionBufferMinutes} mins early (e.g. 4h planned: 3h 30m to 4h 05m), score is 10/10.
+     * Overrun beyond +${activeRules.overtimeGraceMinutes} mins or early completion gap beyond -${activeRules.earlyCompletionBufferMinutes} mins negatively affects score.
      * Rule engine time score: ${timeAdherence.timeScore} / 10.
 3. Work Status:
    - Current Status: ${input.zohoStatus} (QA Review: ${input.isQAReview ? 'YES' : 'NO'}).
@@ -465,6 +476,7 @@ Return your evaluation strictly conforming to the requested JSON schema.
       isRepetitive: repetition.isRepetitive,
       repetitionSimilarityPct: repetition.similarityPct,
       matchedTaskId: repetition.matchedTaskId,
+      matchedTaskName: repetition.matchedTaskName || null,
       workMatchFeedback: parsed.workMatchFeedback || workMatch.explanation,
       summaryFeedback: parsed.summaryFeedback || fallbackSummary.performanceSummary,
       whereLacked: parsed.whereLacked || fallbackSummary.whereLacked,

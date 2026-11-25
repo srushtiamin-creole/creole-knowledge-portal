@@ -14,7 +14,7 @@ import ZohoMetricTooltip from './zoho-metric-tooltip';
 import { formatZohoDurationToClock, formatMinutesToClock, parseDurationToMinutes, parseZohoTimesheetHours } from '@/lib/zoho/client';
 import ZohoReportModal, { calculatePeriodCapacity } from './zoho-report-modal';
 import ZohoEvaluationManager from './zoho-evaluation-manager';
-import { ZohoTaskItem, ZohoUserSummary, getMockZohoData, buildWeeklyPerformanceReports, isRefreshmentTask, formatDateYYYYMMDD } from '@/lib/zoho/service';
+import { ZohoTaskItem, ZohoUserSummary, getMockZohoData, buildWeeklyPerformanceReports, isRefreshmentTask, formatDateYYYYMMDD, generateSimpleTillDateSummary } from '@/lib/zoho/service';
 
 describe('Zoho Frontend Components', () => {
   describe('ZohoFilterBar', () => {
@@ -343,20 +343,37 @@ describe('Zoho Frontend Components', () => {
       },
     };
 
-    it('displays description, hours, comments, and AI evaluation feedback', () => {
+    it('displays planned/spent time next to QA status, 4 weighted criteria, description, and comments without actionable insights', () => {
       const onClose = vi.fn();
       render(<ZohoTaskModal task={mockTask} onClose={onClose} />);
 
+      expect(screen.getByText('QA Review')).toBeDefined();
+      expect(screen.getByText(/Planned Time:/i)).toBeDefined();
+      expect(screen.getAllByText('4:00 hrs').length).toBeGreaterThan(0);
+      expect(screen.getByText(/Time Spent:/i)).toBeDefined();
+      expect(screen.getByText('4:08 hrs')).toBeDefined();
+
+      expect(screen.getByText('Evaluation')).toBeDefined();
+      expect(screen.queryByText('Performance Evaluation')).toBeNull();
+      expect(screen.queryByText('Performance Evaluation & Actionable Insights')).toBeNull();
+
+      expect(screen.getByText('Work Match')).toBeDefined();
+      expect(screen.getByText('Time Logged')).toBeDefined();
+      expect(screen.getByText('Complexity')).toBeDefined();
+      expect(screen.getByText('Repetition')).toBeDefined();
+
+      expect(screen.getByText('-0.5')).toBeDefined();
+      expect(screen.getByText('-0.45')).toBeDefined();
+      expect(screen.queryByText('4.5')).toBeNull();
+      expect(screen.queryByText('2.55')).toBeNull();
+      expect(screen.queryByText('50%')).toBeNull();
+      expect(screen.queryByText('30%')).toBeNull();
+      expect(screen.queryByText('No Cut')).toBeNull();
+      expect(screen.queryByText('Deducted')).toBeNull();
+
       expect(screen.getByText('Task Description')).toBeDefined();
       expect(screen.getByText('Detailed description of task scope and RLS rules')).toBeDefined();
-      expect(screen.getByText('Planned Time')).toBeDefined();
-      expect(screen.getAllByText('4:00 hrs').length).toBeGreaterThan(0);
-      expect(screen.getByText('Related Comments (1)')).toBeDefined();
-      expect(screen.getByText('Performance Evaluation')).toBeDefined();
-      expect(screen.getByText('Time Spent')).toBeDefined();
-      expect(screen.getByText('Score')).toBeDefined();
-      expect(screen.queryByText('Tolerance Status')).toBeNull();
-      expect(screen.queryByText('Work Status')).toBeNull();
+      expect(screen.getByText('Comments (1)')).toBeDefined();
 
       const closeBtn = screen.getByText('Close');
       fireEvent.click(closeBtn);
@@ -374,7 +391,7 @@ describe('Zoho Frontend Components', () => {
       expect(screen.queryByText('Open in Zoho')).toBeNull();
     });
 
-    it('displays 0 hrs and Not Logged tolerance status when user has not logged hours', () => {
+    it('displays 0:00 hrs and full Time Logged deduction tooltip when user has not logged hours', () => {
       const unloggedTask = {
         ...mockTask,
         actualHours: 0,
@@ -383,10 +400,11 @@ describe('Zoho Frontend Components', () => {
       render(<ZohoTaskModal task={unloggedTask} onClose={vi.fn()} />);
       expect(screen.getByText('0:00 hrs')).toBeDefined();
       expect(screen.getByText('8:00 hrs')).toBeDefined();
-      expect(screen.getAllByText('Not Logged').length).toBeGreaterThan(0);
+      expect(screen.getByRole('tooltip', { name: /Time Logged: No hours logged in Zoho/i })).toBeDefined();
+      expect(screen.getByText('-1.0')).toBeDefined();
     });
 
-    it('displays "Less Accurate" on Work Justification when comment exists but is vague or checklist status', () => {
+    it('shows dynamic Work Match deduction and explanation tooltip for checklist comments', () => {
       const vagueTask = {
         ...mockTask,
         taskDescription: 'Do Server (Ubuntu) Upgrade. Do php upgrade Update 3 plugins on live Testing on live.',
@@ -399,17 +417,18 @@ describe('Zoho Frontend Components', () => {
         ],
       };
       render(<ZohoTaskModal task={vagueTask} onClose={vi.fn()} />);
-      expect(screen.getByText('Less Accurate')).toBeDefined();
-      expect(screen.queryByText('No Comments')).toBeNull();
+      const workMatchTooltip = screen.getByRole('tooltip', { name: /Work Match:/i });
+      expect(workMatchTooltip.getAttribute('aria-label')).toContain('marks cut');
     });
 
-    it('displays "No Comments" on Work Justification when zero comments are logged', () => {
+    it('shows dynamic Work Match deduction tooltip when zero comments are logged', () => {
       const noCommentsTask = {
         ...mockTask,
         comments: [],
       };
       render(<ZohoTaskModal task={noCommentsTask} onClose={vi.fn()} />);
-      expect(screen.getByText('No Comments')).toBeDefined();
+      expect(screen.getByRole('tooltip', { name: /Work Match: No Zoho comments logged/i })).toBeDefined();
+      expect(screen.getByText('Comments (0)')).toBeDefined();
     });
 
     it('locks body overflow to hidden when modal mounts and restores it upon unmount', () => {
@@ -1001,6 +1020,65 @@ describe('Zoho Frontend Components', () => {
       expect(heading25.compareDocumentPosition(heading26)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     });
 
+    it('displays exact clock format (e.g. 1:15 hrs and 2:00 hrs) instead of rounded decimal (1.3 hrs) in Review Planned Tasks modal', async () => {
+      global.fetch = vi.fn().mockImplementation(async (url: string) => {
+        if (url.includes('/api/admin/zoho/sync-tasks')) {
+          return {
+            ok: true,
+            json: async () => ({
+              queuedCount: 2,
+              tasks: [
+                {
+                  id: 'task-clock-1',
+                  user_id: 'user-1',
+                  user_name: 'Srushti Amin',
+                  user_email: 'srushti@creolestudios.com',
+                  task_name: 'Clock Format Check Task',
+                  task_description: 'Ensure 1.25 decimal hours displays as 1:15 hrs.',
+                  planned_hours: 1.25,
+                  task_date: '2026-11-26',
+                  sync_status: 'queued',
+                },
+                {
+                  id: 'task-clock-2',
+                  user_id: 'user-2',
+                  user_name: 'Priya Dhanani',
+                  user_email: 'priya@creolestudios.com',
+                  task_name: 'Whole Hour Check Task',
+                  task_description: 'Ensure 2.0 decimal hours displays as 2:00 hrs.',
+                  planned_hours: 2.0,
+                  task_date: '2026-11-26',
+                  sync_status: 'queued',
+                },
+              ],
+            }),
+          };
+        }
+        if (url.includes('/api/admin/zoho/users')) {
+          return {
+            ok: true,
+            json: async () => ({ users: mockUsers }),
+          };
+        }
+        return { ok: true, json: async () => ({}) };
+      });
+
+      render(<ZohoEvaluationManager />);
+      await waitFor(() => {
+        expect(screen.getByText('Review & Sync Tasks')).toBeDefined();
+      });
+
+      fireEvent.click(screen.getByText('Review & Sync Tasks'));
+
+      await waitFor(() => {
+        expect(screen.getByText('Clock Format Check Task')).toBeDefined();
+      });
+
+      expect(screen.getAllByText('1:15 hrs').length).toBe(2);
+      expect(screen.getAllByText('2:00 hrs').length).toBe(2);
+      expect(screen.queryByText('1.3 hrs')).toBeNull();
+    });
+
     it('moves date filter and generate report inside user detail view and removes outer select user dropdown', async () => {
       global.fetch = vi.fn().mockImplementation(async (url: string) => {
         if (url.includes('/api/admin/zoho/users')) {
@@ -1326,9 +1404,11 @@ describe('Zoho Frontend Components', () => {
       expect(screen.getByText('Score')).toBeDefined();
       expect(screen.queryByText('Tolerance Status')).toBeNull();
       expect(screen.queryByText('Work Status')).toBeNull();
-      expect(screen.getByText('Daily Performance Evaluation & Actionable Insights')).toBeDefined();
-      expect(screen.getByText('Key Accomplishments for the Day:')).toBeDefined();
-      expect(screen.getByText('Key Areas to Improve & Work On:')).toBeDefined();
+      expect(screen.getByText(/Tasks Evaluated for this Day/i)).toBeDefined();
+      expect(screen.getByText('Detailed database cleanup')).toBeDefined(); // Task description
+      expect(screen.queryByText('Task Details')).toBeNull();
+      expect(screen.queryByText('Key Accomplishments for the Day:')).toBeNull();
+      expect(screen.queryByText('Key Areas to Improve & Work On:')).toBeNull();
       expect(screen.getByText('Close Daily Evaluation')).toBeDefined();
 
       fireEvent.click(screen.getByText('Close Daily Evaluation'));
@@ -1351,7 +1431,7 @@ describe('Zoho Frontend Components', () => {
   });
 
   describe('ZohoWeeklyEvaluationModal', () => {
-    it('renders cumulative 5 cards, task progress bar, % repetitive, and 3-paragraph executive summary with appended past weeks', () => {
+    it('renders overall performance header, 6 zoho status cards, till-date executive insights, and weekly breakdown table', () => {
       const mockUser = getMockZohoData()[0];
       const onClose = vi.fn();
       render(
@@ -1361,26 +1441,28 @@ describe('Zoho Frontend Components', () => {
         />
       );
 
-      expect(screen.getByText('Weekly Performance & Evaluation Report (Cumulative)')).toBeDefined();
-      expect(screen.getAllByText('Done Tasks').length).toBeGreaterThan(0);
+      expect(screen.getByText('Overall Performance')).toBeDefined();
+      expect(screen.getByText(/Onboarded:/i)).toBeDefined();
+      expect(screen.getByText('Total Scorecard')).toBeDefined();
+      expect(screen.getAllByText('Backlog').length).toBeGreaterThan(0);
       expect(screen.getAllByText('In Progress').length).toBeGreaterThan(0);
-      expect(screen.getAllByText('Delayed Tasks').length).toBeGreaterThan(0);
+      expect(screen.getAllByText('In QA Review').length).toBeGreaterThan(0);
+      expect(screen.getAllByText('Completed').length).toBeGreaterThan(0);
+      expect(screen.getAllByText(/Delay/i).length).toBeGreaterThan(0);
+      expect(screen.getAllByText(/Client Delayed/i).length).toBeGreaterThan(0);
       expect(screen.getAllByText('Logged Hours').length).toBeGreaterThan(0);
       expect(screen.getAllByText('Overall Score').length).toBeGreaterThan(0);
-      expect(screen.getByText(/Task Progress:/i)).toBeDefined();
-      expect(screen.getAllByText(/Repetitive/i).length).toBeGreaterThan(0);
-      expect(screen.queryByText(/Dossier/i)).toBeNull();
-      // Ensure visual multi-segment progress bar div is removed (only verbal info remains)
-      expect(document.querySelector('.w-full.h-2.rounded-full')).toBeNull();
-      expect(screen.getByText('CURRENT WEEK')).toBeDefined();
-      expect(screen.getByText(/Executive Performance Summary/i)).toBeDefined();
-      expect(screen.getByText('Close Weekly Report')).toBeDefined();
 
-      fireEvent.click(screen.getByText('Close Weekly Report'));
+      // Verify till-date summary and weekly breakdown
+      expect(screen.getByText(/Till-Date Summary/i)).toBeDefined();
+      expect(screen.getByText(/Weekly Performance Breakdown/i)).toBeDefined();
+      expect(screen.getByText('Close Report')).toBeDefined();
+
+      fireEvent.click(screen.getByText('Close Report'));
       expect(onClose).toHaveBeenCalled();
     });
 
-    it('accurately displays 1 in progress task and 1 week on record when user has only 1 active task', () => {
+    it('accurately displays in progress task and onboarded tag when user has active tasks', () => {
       const singleTaskUser: ZohoUserSummary = {
         userId: 'u-single',
         email: 'srushti.amin@creolestudios.com',
@@ -1429,17 +1511,17 @@ describe('Zoho Frontend Components', () => {
         />
       );
 
-      expect(screen.getByText('1 Week on Record')).toBeDefined();
-      expect(screen.getByText('Cumulative Performance Scorecard (Add-On Totals)')).toBeDefined();
+      expect(screen.getByText(/Onboarded:/i)).toBeDefined();
+      expect(screen.getByText('Total Scorecard')).toBeDefined();
       const inProgressCard = screen.getAllByText('In Progress')[0].parentElement?.parentElement;
       expect(inProgressCard?.textContent).toContain('1');
-      const doneCard = screen.getAllByText('Done Tasks')[0].parentElement?.parentElement;
-      expect(doneCard?.textContent).toContain('0');
+      const completedCard = screen.getAllByText('Completed')[0].parentElement?.parentElement;
+      expect(completedCard?.textContent).toContain('0');
       const hoursCard = screen.getAllByText('Logged Hours')[0].parentElement?.parentElement;
       expect(hoursCard?.textContent).toContain('1.6h');
     });
 
-    it('renders distinct In QA Review card separate from Done Tasks when user has QA review tasks', () => {
+    it('renders distinct In QA Review card separate from Completed when user has QA review tasks', () => {
       const qaUser: ZohoUserSummary = {
         userId: 'u-qa',
         email: 'qa.dev@creolestudios.com',
@@ -1504,19 +1586,16 @@ describe('Zoho Frontend Components', () => {
         />
       );
 
-      // Verify In QA Review card renders with count 3
+      // Verify In QA Review card renders with count 1 from tasks
       const qaCard = screen.getAllByText('In QA Review')[0].parentElement?.parentElement;
-      expect(qaCard?.textContent).toContain('3');
+      expect(qaCard?.textContent).toContain('1');
 
-      // Verify Done Tasks card renders with count 1
-      const doneCard = screen.getAllByText('Done Tasks')[0].parentElement?.parentElement;
-      expect(doneCard?.textContent).toContain('1');
-
-      // Verify task progress shows both Done and In QA Review
-      expect(screen.getByText(/3 In QA Review/i)).toBeDefined();
+      // Verify Completed card renders with count 1
+      const completedCard = screen.getAllByText('Completed')[0].parentElement?.parentElement;
+      expect(completedCard?.textContent).toContain('1');
     });
 
-    it('shows all tasks by default in breakdown table and pops up a card with category tasks when clicking metric cards', () => {
+    it('shows weekly breakdown table and pops up a card with category tasks when clicking metric cards', () => {
       const multiStatusUser: ZohoUserSummary = {
         userId: 'u-filter',
         email: 'filter.user@creolestudios.com',
@@ -1617,10 +1696,8 @@ describe('Zoho Frontend Components', () => {
         />
       );
 
-      // Initially all 3 tasks are shown by default in the breakdown table
-      expect(screen.getByText('Closed Feature')).toBeDefined();
-      expect(screen.getByText('QA Ticket')).toBeDefined();
-      expect(screen.getByText('Overdue Bugfix')).toBeDefined();
+      // Verify Weekly Breakdown section renders
+      expect(screen.getByText('Weekly Performance Breakdown')).toBeDefined();
 
       // Click on "In QA Review" card -> opens popup card
       const qaCard = screen.getAllByText('In QA Review')[0];
@@ -1628,6 +1705,7 @@ describe('Zoho Frontend Components', () => {
 
       // Popup card opens with title and shows QA Ticket
       expect(screen.getByText('In QA Review Tasks')).toBeDefined();
+      expect(screen.getByText('QA Ticket')).toBeDefined();
       const popupDialog = screen.getByTestId('category-task-popup');
       expect(popupDialog).toBeDefined();
 
@@ -1636,17 +1714,12 @@ describe('Zoho Frontend Components', () => {
       fireEvent.click(closePopupBtn);
       expect(screen.queryByTestId('category-task-popup')).toBeNull();
 
-      // Click on "Delayed Tasks" card -> opens popup card with delayed tasks
-      const delayedCard = screen.getAllByText('Delayed Tasks')[0];
+      // Click on "Delay & Incomp." card -> opens popup card with delayed tasks
+      const delayedCard = screen.getAllByText(/Delay & Incomp/i)[0];
       fireEvent.click(delayedCard);
 
-      expect(screen.getAllByText('Delayed Tasks').length).toBeGreaterThanOrEqual(2);
       expect(screen.getByTestId('category-task-popup')).toBeDefined();
-
-      // Default breakdown table still displays all tasks in background while popup is open
-      expect(screen.getByText('Closed Feature')).toBeDefined();
-      expect(screen.getByText('QA Ticket')).toBeDefined();
-      expect(screen.getAllByText('Overdue Bugfix').length).toBe(2);
+      expect(screen.getByText('Overdue Bugfix')).toBeDefined();
     });
   });
 
@@ -1751,19 +1824,20 @@ describe('Zoho Frontend Components', () => {
 
       render(<ZohoWeeklyEvaluationModal user={userWithRefreshment} onClose={vi.fn()} />);
 
-      // The real task should be displayed
-      expect(screen.getByText('Implement Eye Movement Tracking')).toBeDefined();
+      // The weekly breakdown and completed status are rendered
+      expect(screen.getByText('Weekly Performance Breakdown')).toBeDefined();
+      expect(screen.getAllByText('Completed')[0]).toBeDefined();
 
-      // The refreshment task must NOT be displayed
+      // The refreshment task must NOT be counted or displayed
       expect(screen.queryByText('Refreshment Break')).toBeNull();
 
-      // Click "Done Tasks" card to open category popup
-      const doneCard = screen.getAllByText('Done Tasks')[0];
-      fireEvent.click(doneCard);
+      // Click "Completed" card to open category popup
+      const completedCard = screen.getAllByText('Completed')[0];
+      fireEvent.click(completedCard);
 
       // Inside popup modal, "Implement Eye Movement Tracking" is present, "Refreshment Break" is not
       expect(screen.getByTestId('category-task-popup')).toBeDefined();
-      expect(screen.getAllByText('Implement Eye Movement Tracking').length).toBeGreaterThanOrEqual(1);
+      expect(screen.getByText('Implement Eye Movement Tracking')).toBeDefined();
       expect(screen.queryByText('Refreshment Break')).toBeNull();
     });
 
@@ -1838,6 +1912,179 @@ describe('Zoho Frontend Components', () => {
       // Refreshment should NOT be rendered in the report task table
       expect(screen.queryByText('Evening refreshment')).toBeNull();
     });
+    it('generates dynamic, non-repetitive simple executive summaries tailored to distinct user lacking areas', () => {
+      // 1. User with high schedule delays
+      const delayedUser: ZohoUserSummary = {
+        userId: 'u-delay',
+        email: 'priya.dhanani@creolestudios.com',
+        name: 'Priya Dhanani',
+        role: 'Developer',
+        yearsOfExperience: 2,
+        seniorityLevel: 'Junior',
+        aiSubscriptions: [],
+        tillDateSummary: {
+          doneTasks: 50,
+          pendingTasks: 5,
+          delayedTasks: 20,
+          weeklyAvgScore: 65,
+          totalHoursLogged: 120,
+        },
+        dailyEvaluations: [],
+      };
+      const delayedTasks: ZohoTaskItem[] = Array.from({ length: 20 }, (_, i) => ({
+        id: `td-${i}`,
+        zohoTaskId: `ztd-${i}`,
+        projectId: 'p1',
+        projectName: 'CKP',
+        taskName: `Feature Task ${i}`,
+        zohoStatus: i < 8 ? 'Delay & Incomplete' : 'Completed',
+        taskDate: '2026-11-01',
+        comments: [{ author: 'Priya', content: 'In progress', time: '10:00 AM' }],
+      }));
+      const weeklyReportsDelay = [
+        {
+          weekNumber: 45,
+          year: 2026,
+          startDate: '2026-11-01',
+          endDate: '2026-11-07',
+          weeklyScore: 60,
+          totalPlannedHours: 40,
+          totalActualHours: 42,
+          doneTasks: 12,
+          inProgressTasks: 2,
+          delayedTasks: 6,
+          totalTasks: 20,
+          donePct: 60,
+          repetitiveCount: 0,
+          repetitivenessPct: 0,
+          summaryParagraphs: [],
+        },
+      ];
+
+      const delaySummary = generateSimpleTillDateSummary(delayedUser, delayedTasks, weeklyReportsDelay);
+      // Highlights recurring patterns and repeated mistakes despite feedback
+      expect(delaySummary).toMatch(/Across cumulative weekly evaluations/i);
+      expect(delaySummary).toMatch(/repeatedly|pattern|overruns/i);
+      expect(delaySummary).toMatch(/underestimates task effort|time estimates|longer than planned/i);
+      expect(delaySummary).not.toMatch(/Over the past weeks/i);
+      // Must NOT contain repetitive raw count dumps
+      expect(delaySummary).not.toMatch(/\(\d+ delayed tasks/i);
+      expect(delaySummary).not.toMatch(/\bcompleted \d+ tasks\b/i);
+
+      // 2. User with external client delays
+      const clientUser: ZohoUserSummary = {
+        userId: 'u-client',
+        email: 'client.dev@creolestudios.com',
+        name: 'Client Dev',
+        role: 'Developer',
+        yearsOfExperience: 3,
+        seniorityLevel: 'Mid',
+        aiSubscriptions: [],
+        tillDateSummary: {
+          doneTasks: 30,
+          pendingTasks: 5,
+          delayedTasks: 0,
+          clientDelayedTasks: 10,
+          weeklyAvgScore: 80,
+          totalHoursLogged: 90,
+        },
+        dailyEvaluations: [],
+      };
+      const clientTasks: ZohoTaskItem[] = Array.from({ length: 15 }, (_, i) => ({
+        id: `tc-${i}`,
+        zohoTaskId: `ztc-${i}`,
+        projectId: 'p1',
+        projectName: 'CKP',
+        taskName: `Client Task ${i}`,
+        zohoStatus: i < 6 ? 'Delayed due to client' : 'Completed',
+        taskDate: '2026-11-01',
+        comments: [{ author: 'Client Dev', content: 'Waiting for client credentials', time: '10:00 AM' }],
+      }));
+      const weeklyReportsClient = [
+        {
+          weekNumber: 45,
+          year: 2026,
+          startDate: '2026-11-01',
+          endDate: '2026-11-07',
+          weeklyScore: 78,
+          totalPlannedHours: 40,
+          totalActualHours: 38,
+          doneTasks: 9,
+          inProgressTasks: 1,
+          delayedTasks: 0,
+          clientDelayedTasks: 5,
+          totalTasks: 15,
+          donePct: 60,
+          repetitiveCount: 0,
+          repetitivenessPct: 0,
+          summaryParagraphs: [],
+        },
+      ];
+
+      const clientSummary = generateSimpleTillDateSummary(clientUser, clientTasks, weeklyReportsClient);
+      // Highlights repeated client blocker patterns
+      expect(clientSummary).toMatch(/client/i);
+      expect(clientSummary).toMatch(/repeated|pattern/i);
+      expect(clientSummary).not.toMatch(/\(\d+ delayed tasks/i);
+
+      // 3. User with repetitive tasks
+      const repUser: ZohoUserSummary = {
+        userId: 'u-rep',
+        email: 'rep.dev@creolestudios.com',
+        name: 'Rep Dev',
+        role: 'Developer',
+        yearsOfExperience: 2,
+        seniorityLevel: 'Junior',
+        aiSubscriptions: [],
+        tillDateSummary: {
+          doneTasks: 20,
+          pendingTasks: 0,
+          delayedTasks: 0,
+          weeklyAvgScore: 75,
+          totalHoursLogged: 40,
+        },
+        dailyEvaluations: [],
+      };
+      const repTasks: ZohoTaskItem[] = Array.from({ length: 10 }, (_, i) => ({
+        id: `tr-${i}`,
+        zohoTaskId: `ztr-${i}`,
+        projectId: 'p1',
+        projectName: 'CKP',
+        taskName: 'Same generic bugfix title',
+        zohoStatus: 'Completed',
+        taskDate: '2026-11-01',
+        evaluation: {
+          overallScore: 7,
+          isRepetitive: i > 3,
+          repetitionSimilarityPct: i > 3 ? 85 : 10,
+        } as any,
+        comments: [{ author: 'Rep Dev', content: 'Fixed bugs', time: '11:00 AM' }],
+      }));
+      const weeklyReportsRep = [
+        {
+          weekNumber: 45,
+          year: 2026,
+          startDate: '2026-11-01',
+          endDate: '2026-11-07',
+          weeklyScore: 72,
+          totalPlannedHours: 40,
+          totalActualHours: 40,
+          doneTasks: 10,
+          inProgressTasks: 0,
+          delayedTasks: 0,
+          repetitiveCount: 6,
+          totalTasks: 10,
+          donePct: 100,
+          repetitivenessPct: 60,
+          summaryParagraphs: [],
+        },
+      ];
+
+      const repSummary = generateSimpleTillDateSummary(repUser, repTasks, weeklyReportsRep);
+      // Highlights repeated scope overlap and generic ticket pattern
+      expect(repSummary).toMatch(/repetitive|overlapping|pattern/i);
+      expect(repSummary).toMatch(/repeated|feedback/i);
+    });
   });
 
   describe('ZohoMetricTooltip', () => {
@@ -1864,7 +2111,7 @@ describe('Zoho Frontend Components', () => {
       expect(screen.queryByText('Time planned for this task.')).toBeNull();
     });
 
-    it('renders tooltips in ZohoTaskModal for planned time, actual spent, time spent, and score', () => {
+    it('renders tooltips in ZohoTaskModal for planned time, time spent, and all 4 evaluation criteria', () => {
       const task: ZohoTaskItem = {
         id: 'task-test-1',
         zohoTaskId: 'z-test-1',
@@ -1878,22 +2125,23 @@ describe('Zoho Frontend Components', () => {
         actualHours: 4,
         taskDate: '2026-10-25',
         zohoLink: 'https://projects.zoho.com',
-        comments: [],
+        comments: [{ author: 'Dev', content: 'Implemented and tested metric tooltips thoroughly', time: '10:00 AM' }],
         evaluation: {
           overallScore: 9,
           timeScore: 10,
           workMatchScore: 8,
           commentQualityScore: 8,
           complexityScore: 8,
-          repetitionScore: 10,
+          repetitionScore: 9,
           timeVarianceMinutes: 0,
           timeAssessmentLabel: 'ON_TIME',
           matchedTaskId: null,
+          workMatchFeedback: 'Good work alignment with minor missing edge details.',
           summaryFeedback: 'Good work',
           strengths: [],
           improvements: [],
-          isRepetitive: false,
-          repetitionSimilarityPct: 0,
+          isRepetitive: true,
+          repetitionSimilarityPct: 65,
           aiModelUsed: 'gemini-2.5-flash',
         },
       };
@@ -1902,8 +2150,83 @@ describe('Zoho Frontend Components', () => {
 
       expect(screen.getByRole('tooltip', { name: /Time planned for this task/i })).toBeDefined();
       expect(screen.getByRole('tooltip', { name: /Total time logged in Zoho/i })).toBeDefined();
-      expect(screen.getByRole('tooltip', { name: /Score for finishing on time/i })).toBeDefined();
-      expect(screen.getByRole('tooltip', { name: /Score for how clearly comments explain the work/i })).toBeDefined();
+      expect(screen.getByRole('tooltip', { name: /Work Match: Good work alignment/i })).toBeDefined();
+      expect(screen.getByRole('tooltip', { name: /Time Logged: Logged exact planned time \(4:00 hrs vs 4:00 hrs planned\)/i })).toBeDefined();
+      expect(screen.getByRole('tooltip', { name: /Complexity: Technical complexity rated 8\.0\/10/i })).toBeDefined();
+      expect(screen.getByRole('tooltip', { name: /Repetition: 65% similarity detected/i })).toBeDefined();
+    });
+
+    it('shows exact exceeded and early minutes dynamically in Time Logged tooltip', () => {
+      const exceededTask: ZohoTaskItem = {
+        id: 'task-exceeded',
+        zohoTaskId: 'z-ex-1',
+        projectId: 'p1',
+        projectName: 'CKP Portal',
+        taskName: 'Time Exceeded Case',
+        taskDescription: 'Detailed technical implementation steps verified',
+        zohoStatus: 'In QA Review',
+        isQAReview: true,
+        plannedHours: 8,
+        actualHours: 8.15,
+        plannedMinutes: 480,
+        actualMinutes: 489,
+        taskDate: '2026-10-25',
+        zohoLink: '',
+        comments: [{ author: 'Dev', content: 'Verified implementation and completed QA handoff', time: '6:00 PM' }],
+        evaluation: {
+          overallScore: 9.5,
+          timeScore: 8.5,
+          workMatchScore: 10,
+          commentQualityScore: 10,
+          complexityScore: 10,
+          repetitionScore: 10,
+          timeVarianceMinutes: 9,
+          timeAssessmentLabel: 'OVERDUE',
+          matchedTaskId: null,
+          summaryFeedback: 'Overran slightly',
+          strengths: [],
+          improvements: [],
+          isRepetitive: false,
+          repetitionSimilarityPct: 0,
+          aiModelUsed: 'engineering-rule-engine',
+        },
+      };
+
+      const { rerender } = render(<ZohoTaskModal task={exceededTask} onClose={vi.fn()} />);
+      expect(screen.getByRole('tooltip', { name: /Time Logged: Exceeded planned time by 9 min/i })).toBeDefined();
+
+      const earlyTask: ZohoTaskItem = {
+        ...exceededTask,
+        actualHours: 7.55,
+        actualMinutes: 475,
+        evaluation: {
+          ...exceededTask.evaluation!,
+          timeScore: 10,
+          timeVarianceMinutes: -5,
+          timeAssessmentLabel: 'ON_TIME',
+        },
+      };
+
+      rerender(<ZohoTaskModal task={earlyTask} onClose={vi.fn()} />);
+      expect(screen.getByRole('tooltip', { name: /Time Logged: Completed 5 min early/i })).toBeDefined();
+
+      const stale12MinTask: ZohoTaskItem = {
+        ...exceededTask,
+        plannedHours: 8,
+        actualHours: 7.48,
+        plannedMinutes: 480,
+        actualMinutes: 468,
+        evaluation: {
+          ...exceededTask.evaluation!,
+          overallScore: 9.0,
+          timeScore: 7.7,
+          timeVarianceMinutes: -31,
+          timeAssessmentLabel: 'UNEXPECTED_EARLY',
+        },
+      };
+
+      rerender(<ZohoTaskModal task={stale12MinTask} onClose={vi.fn()} />);
+      expect(screen.getByRole('tooltip', { name: /Time Logged: Completed 12 min early \(7:48 hrs spent vs 8:00 hrs planned, within 30m buffer\) — 0\.0 marks cut\./i })).toBeDefined();
     });
   });
 });

@@ -15,26 +15,38 @@ import {
   CheckCircle2,
   Loader2,
   ExternalLink,
-  ShieldAlert,
   UploadCloud,
   FileText,
   Sparkles,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react';
 
 import UserManagement from '@/components/user-management';
-import SubmissionsModeration from '@/components/submissions-moderation';
 import AIInterviewManager from '@/components/ai-interview-manager';
+import InterviewReportsList from '@/components/ai-interview/interview-reports-list';
 import ZohoEvaluationManager from '@/components/zoho/zoho-evaluation-manager';
 
-type Tab = 'sources' | 'users' | 'submissions' | 'ai-interviews' | 'zoho';
+type Tab = 'sources' | 'users' | 'ai-interviews' | 'interview-reports' | 'zoho';
 
 function parseTab(tabStr: string | null | undefined): Tab | null {
   if (!tabStr) return null;
   const lower = tabStr.toLowerCase().trim();
   if (lower === 'zoho' || lower === 'zoho-evaluation' || lower === 'zoho_evaluation') return 'zoho';
-  if (lower === 'ai-interviews' || lower === 'ai-interview' || lower === 'ai_interview' || lower === 'ai') return 'ai-interviews';
+  if (lower === 'interview-reports' || lower === 'interview_reports' || lower === 'reports' || lower === 'report') {
+    return 'interview-reports';
+  }
+  if (
+    lower === 'ai-interviews' ||
+    lower === 'ai-interview' ||
+    lower === 'ai_interview' ||
+    lower === 'ai' ||
+    lower === 'interview' ||
+    lower === 'interviews'
+  ) {
+    return 'ai-interviews';
+  }
   if (lower === 'users' || lower === 'user') return 'users';
-  if (lower === 'submissions' || lower === 'submission') return 'submissions';
   if (lower === 'sources' || lower === 'blog-sources' || lower === 'blogs' || lower === 'blog') return 'sources';
   return null;
 }
@@ -58,18 +70,20 @@ function AdminDashboardContent() {
   const router = useRouter();
 
   const getInitialTab = (): Tab => {
-    let queryTab: Tab | null = null;
+    let rawQueryTab: string | null = null;
     try {
-      queryTab = parseTab(searchParams?.get?.('tab'));
+      rawQueryTab = searchParams?.get?.('tab') ?? null;
     } catch {
       // Fallback in tests or SSR
     }
-    if (queryTab) return queryTab;
+    if (rawQueryTab) {
+      return parseTab(rawQueryTab) ?? 'sources';
+    }
 
     if (typeof window !== 'undefined') {
       try {
-        const urlTab = parseTab(new URLSearchParams(window.location.search).get('tab'));
-        if (urlTab) return urlTab;
+        const rawUrlTab = new URLSearchParams(window.location.search).get('tab');
+        if (rawUrlTab) return parseTab(rawUrlTab) ?? 'sources';
         const storedTab = parseTab(localStorage.getItem('admin_active_tab'));
         if (storedTab) return storedTab;
       } catch {
@@ -80,6 +94,11 @@ function AdminDashboardContent() {
   };
 
   const [activeTab, setActiveTab] = useState<Tab>(getInitialTab);
+  const isInterviewTab = activeTab === 'ai-interviews' || activeTab === 'interview-reports';
+  const [interviewMenuOpen, setInterviewMenuOpen] = useState<boolean>(() => {
+    const initial = getInitialTab();
+    return initial === 'ai-interviews' || initial === 'interview-reports';
+  });
   const [urls, setUrls] = useState<string[]>(['']);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -91,6 +110,9 @@ function AdminDashboardContent() {
 
   const handleTabChange = useCallback((newTab: Tab) => {
     setActiveTab(newTab);
+    if (newTab === 'ai-interviews' || newTab === 'interview-reports') {
+      setInterviewMenuOpen(true);
+    }
     if (typeof window !== 'undefined') {
       try {
         localStorage.setItem('admin_active_tab', newTab);
@@ -109,6 +131,9 @@ function AdminDashboardContent() {
         const urlTab = parseTab(new URLSearchParams(window.location.search).get('tab'));
         if (urlTab) {
           setActiveTab(urlTab);
+          if (urlTab === 'ai-interviews' || urlTab === 'interview-reports') {
+            setInterviewMenuOpen(true);
+          }
         }
       }
     };
@@ -335,27 +360,64 @@ function AdminDashboardContent() {
             </svg>
             <span>Users</span>
           </button>
-          <button
-            onClick={() => handleTabChange('submissions')}
-            className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition-all ${activeTab === 'submissions'
-                ? 'bg-[#34c4f2] text-zinc-900 shadow-lg shadow-[#34c4f2]/20'
-                : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800'
+          <div>
+            <button
+              type="button"
+              onClick={() => {
+                if (isInterviewTab) {
+                  setInterviewMenuOpen((prev) => !prev);
+                } else {
+                  setInterviewMenuOpen(true);
+                  handleTabChange('ai-interviews');
+                }
+              }}
+              aria-expanded={interviewMenuOpen}
+              className={`w-full flex items-center justify-between gap-3 px-4 py-3 rounded-xl text-sm font-bold transition-all ${
+                isInterviewTab
+                  ? 'bg-[#34c4f2] text-zinc-900 shadow-lg shadow-[#34c4f2]/20'
+                  : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800'
               }`}
-          >
-            <ShieldAlert className="w-5 h-5" />
-            <span>Submissions</span>
-          </button>
-          <button
-            onClick={() => handleTabChange('ai-interviews')}
-            className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition-all ${
-              activeTab === 'ai-interviews'
-                ? 'bg-[#34c4f2] text-zinc-900 shadow-lg shadow-[#34c4f2]/20'
-                : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800'
-            }`}
-          >
-            <UploadCloud className="w-5 h-5" />
-            <span>AI Interview</span>
-          </button>
+            >
+              <span className="flex items-center gap-3">
+                <UploadCloud className="w-5 h-5" />
+                <span>Interview</span>
+              </span>
+              {interviewMenuOpen ? (
+                <ChevronDown className="w-4 h-4 shrink-0" />
+              ) : (
+                <ChevronRight className="w-4 h-4 shrink-0" />
+              )}
+            </button>
+
+            {interviewMenuOpen && (
+              <div className="mt-1.5 ml-4 pl-3 border-l border-zinc-200 dark:border-zinc-800 space-y-1">
+                <button
+                  type="button"
+                  onClick={() => handleTabChange('ai-interviews')}
+                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-bold transition-all ${
+                    activeTab === 'ai-interviews'
+                      ? 'bg-[#34c4f2]/15 text-[#1689aa] dark:text-[#34c4f2]'
+                      : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                  }`}
+                >
+                  <UploadCloud className="w-4 h-4 shrink-0" />
+                  <span>AI Interview</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleTabChange('interview-reports')}
+                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-bold transition-all ${
+                    activeTab === 'interview-reports'
+                      ? 'bg-[#34c4f2]/15 text-[#1689aa] dark:text-[#34c4f2]'
+                      : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                  }`}
+                >
+                  <FileText className="w-4 h-4 shrink-0" />
+                  <span>Interview Reports</span>
+                </button>
+              </div>
+            )}
+          </div>
 
           <button
             onClick={() => handleTabChange('zoho')}
@@ -367,14 +429,6 @@ function AdminDashboardContent() {
           >
             <Sparkles className="w-5 h-5" />
             <span>Zoho Evaluation</span>
-          </button>
-
-          <button
-            onClick={() => router.push('/admin/reports')}
-            className="w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition-all text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800"
-          >
-            <FileText className="w-5 h-5" />
-            <span>Interview Reports</span>
           </button>
         </nav>
 
@@ -411,11 +465,21 @@ function AdminDashboardContent() {
             <button onClick={() => handleTabChange('users')} className={`p-2 rounded-md ${activeTab === 'users' ? 'bg-[#34c4f2] text-zinc-900' : 'text-zinc-500 dark:text-zinc-400'}`}>
               <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M22 21v-2a4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></svg>
             </button>
-            <button onClick={() => handleTabChange('submissions')} className={`p-2 rounded-md ${activeTab === 'submissions' ? 'bg-[#34c4f2] text-zinc-900' : 'text-zinc-500 dark:text-zinc-400'}`}>
-              <ShieldAlert className="w-4 h-4" />
-            </button>
-            <button onClick={() => handleTabChange('ai-interviews')} className={`p-2 rounded-md ${activeTab === 'ai-interviews' ? 'bg-[#34c4f2] text-zinc-900' : 'text-zinc-500 dark:text-zinc-400'}`}>
+            <button
+              onClick={() => handleTabChange('ai-interviews')}
+              aria-label="AI Interview"
+              title="AI Interview"
+              className={`p-2 rounded-md ${activeTab === 'ai-interviews' ? 'bg-[#34c4f2] text-zinc-900' : 'text-zinc-500 dark:text-zinc-400'}`}
+            >
               <UploadCloud className="w-4 h-4" />
+            </button>
+            <button
+              onClick={() => handleTabChange('interview-reports')}
+              aria-label="Interview Reports"
+              title="Interview Reports"
+              className={`p-2 rounded-md ${activeTab === 'interview-reports' ? 'bg-[#34c4f2] text-zinc-900' : 'text-zinc-500 dark:text-zinc-400'}`}
+            >
+              <FileText className="w-4 h-4" />
             </button>
             <button onClick={() => handleTabChange('zoho')} className={`p-2 rounded-md ${activeTab === 'zoho' ? 'bg-[#34c4f2] text-zinc-900' : 'text-zinc-500 dark:text-zinc-400'}`}>
               <Sparkles className="w-4 h-4" />
@@ -577,17 +641,6 @@ function AdminDashboardContent() {
                 <UserManagement />
               </motion.div>
             )}
-            {activeTab === 'submissions' && (
-              <motion.div
-                key="submissions"
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -20 }}
-                transition={{ duration: 0.2 }}
-              >
-                <SubmissionsModeration />
-              </motion.div>
-            )}
             {activeTab === 'ai-interviews' && (
               <motion.div
                 key="ai-interviews"
@@ -597,6 +650,17 @@ function AdminDashboardContent() {
                 transition={{ duration: 0.2 }}
               >
                 <AIInterviewManager />
+              </motion.div>
+            )}
+            {activeTab === 'interview-reports' && (
+              <motion.div
+                key="interview-reports"
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -20 }}
+                transition={{ duration: 0.2 }}
+              >
+                <InterviewReportsList embedded />
               </motion.div>
             )}
             {activeTab === 'zoho' && (

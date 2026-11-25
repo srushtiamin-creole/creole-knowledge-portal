@@ -27,7 +27,7 @@ describe('Global Zoho Evaluation Rules Engine', () => {
     expect(DEFAULT_ZOHO_RULES.nonQAReviewDeduction).toBe(1.0);
     expect(DEFAULT_ZOHO_RULES.overtimeGraceMinutes).toBe(5);
     expect(DEFAULT_ZOHO_RULES.overtimeBreachDeduction).toBe(2.0);
-    expect(DEFAULT_ZOHO_RULES.earlyCompletionBufferMinutes).toBe(15);
+    expect(DEFAULT_ZOHO_RULES.earlyCompletionBufferMinutes).toBe(30);
     expect(DEFAULT_ZOHO_RULES.earlyGapDeduction).toBe(2.0);
     expect(DEFAULT_ZOHO_RULES.workMatchWeight).toBe(0.50);
     expect(DEFAULT_ZOHO_RULES.timeAdherenceWeight).toBe(0.10);
@@ -114,19 +114,19 @@ describe('Global Zoho Evaluation Rules Engine', () => {
   });
 
   it('applies custom early completion buffer and early gap deduction in time adherence calculation', () => {
-    // 240m planned, 215m actual (-25m early, 10m beyond default 15m buffer)
-    const defaultAdh = calculateTimeAdherence(240, 215);
+    // 240m planned, 200m actual (-40m early, 10m beyond default 30m buffer)
+    const defaultAdh = calculateTimeAdherence(240, 200);
     expect(defaultAdh.assessmentLabel).toBe('UNEXPECTED_EARLY');
     // Buffer breach penalty (10 - 2.0 = 8.0 minus scaled early ratio) = 7.6
     expect(defaultAdh.timeScore).toBe(7.6);
 
-    // With custom buffer of 30m -> within early buffer, full 10/10 awarded
-    const customAdh = calculateTimeAdherence(240, 215, { earlyCompletionBufferMinutes: 30 });
+    // With custom buffer of 45m -> within early buffer, full 10/10 awarded
+    const customAdh = calculateTimeAdherence(240, 200, { earlyCompletionBufferMinutes: 45 });
     expect(customAdh.timeScore).toBe(10);
     expect(customAdh.assessmentLabel).toBe('ON_TIME');
 
     // With custom early gap deduction of 1.0 point instead of 2.0
-    const customEarlyDed = calculateTimeAdherence(240, 215, { earlyGapDeduction: 1.0 });
+    const customEarlyDed = calculateTimeAdherence(240, 200, { earlyGapDeduction: 1.0 });
     // Drops to max 9.0 instead of 8.0 -> 9.0 - 0.4 = 8.6
     expect(customEarlyDed.timeScore).toBe(8.6);
   });

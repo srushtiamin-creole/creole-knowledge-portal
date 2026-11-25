@@ -15,11 +15,13 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/components/user-management', () => ({
   default: () => <div data-testid="user-management" />,
 }));
-vi.mock('@/components/submissions-moderation', () => ({
-  default: () => <div data-testid="submissions-moderation" />,
-}));
 vi.mock('@/components/ai-interview-manager', () => ({
   default: () => <div data-testid="ai-interview-manager" />,
+}));
+vi.mock('@/components/ai-interview/interview-reports-list', () => ({
+  default: ({ embedded }: { embedded?: boolean }) => (
+    <div data-testid="interview-reports-list" data-embedded={String(Boolean(embedded))} />
+  ),
 }));
 vi.mock('@/components/zoho/zoho-evaluation-manager', () => ({
   default: () => <div data-testid="zoho-evaluation-manager" />,
@@ -55,6 +57,13 @@ describe('AdminDashboard', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     queue = [];
+    mockSearchParams = new URLSearchParams();
+    if (typeof localStorage !== 'undefined') {
+      localStorage.clear();
+    }
+    if (typeof window !== 'undefined' && window.history?.replaceState) {
+      window.history.replaceState(null, '', '/');
+    }
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -182,7 +191,7 @@ describe('AdminDashboard', () => {
     });
   });
 
-  it('switches to the Users and Submissions tabs', async () => {
+  it('switches to the Users tab and hides the Submissions tab', async () => {
     mockGetUser.mockResolvedValue({
       data: { user: { id: 'admin-1', email: 'admin@creolestudios.com' } },
     });
@@ -191,14 +200,48 @@ describe('AdminDashboard', () => {
     render(<AdminDashboard />);
     await waitFor(() => screen.getByText('Manage Blog Sources'));
 
+    expect(screen.queryByText('Submissions')).not.toBeInTheDocument();
+
     fireEvent.click(screen.getByText('Users'));
     await waitFor(() => {
       expect(screen.getByTestId('user-management')).toBeInTheDocument();
     });
+  });
 
-    fireEvent.click(screen.getByText('Submissions'));
+  it('switches to Interview tab and toggles between AI Interview and Interview Reports sub-tabs', async () => {
+    mockSearchParams = new URLSearchParams();
+    mockGetUser.mockResolvedValue({
+      data: { user: { id: 'admin-1', email: 'admin@creolestudios.com' } },
+    });
+    queue = [{ data: { role: 'admin' }, error: null }, { data: [], error: null }];
+
+    render(<AdminDashboard />);
+    await waitFor(() => screen.getByText('Blog Sources'));
+
+    fireEvent.click(screen.getByText('Interview'));
     await waitFor(() => {
-      expect(screen.getByTestId('submissions-moderation')).toBeInTheDocument();
+      expect(screen.getByText('AI Interview')).toBeInTheDocument();
+      expect(screen.getByText('Interview Reports')).toBeInTheDocument();
+      expect(screen.getByTestId('ai-interview-manager')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText('Interview Reports'));
+    await waitFor(() => {
+      const reports = screen.getByTestId('interview-reports-list');
+      expect(reports).toBeInTheDocument();
+      expect(reports).toHaveAttribute('data-embedded', 'true');
+    });
+
+    // Clicking Interview while active collapses/expands the sidebar sub-menu
+    fireEvent.click(screen.getByText('Interview'));
+    await waitFor(() => {
+      expect(screen.queryByText('AI Interview')).not.toBeInTheDocument();
+      expect(screen.queryByText('Interview Reports')).not.toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByText('Interview'));
+    await waitFor(() => {
+      expect(screen.getByText('AI Interview')).toBeInTheDocument();
+      expect(screen.getByText('Interview Reports')).toBeInTheDocument();
     });
   });
 
@@ -252,6 +295,32 @@ describe('AdminDashboard', () => {
     render(<AdminDashboard />);
     await waitFor(() => {
       expect(screen.getByTestId('ai-interview-manager')).toBeInTheDocument();
+    });
+  });
+
+  it('activates Interview Reports sub-tab directly when URL has ?tab=interview-reports on page refresh/load', async () => {
+    mockSearchParams = new URLSearchParams('tab=interview-reports');
+    mockGetUser.mockResolvedValue({
+      data: { user: { id: 'admin-1', email: 'admin@creolestudios.com' } },
+    });
+    queue = [{ data: { role: 'admin' }, error: null }, { data: [], error: null }];
+
+    render(<AdminDashboard />);
+    await waitFor(() => {
+      expect(screen.getByTestId('interview-reports-list')).toBeInTheDocument();
+    });
+  });
+
+  it('falls back to Blog Sources when URL has ?tab=submissions', async () => {
+    mockSearchParams = new URLSearchParams('tab=submissions');
+    mockGetUser.mockResolvedValue({
+      data: { user: { id: 'admin-1', email: 'admin@creolestudios.com' } },
+    });
+    queue = [{ data: { role: 'admin' }, error: null }, { data: [], error: null }];
+
+    render(<AdminDashboard />);
+    await waitFor(() => {
+      expect(screen.getByText('Manage Blog Sources')).toBeInTheDocument();
     });
   });
 

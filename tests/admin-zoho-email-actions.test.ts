@@ -52,7 +52,6 @@ vi.mock('@/lib/zoho/client', () => ({
   fetchZohoUserTasks: (...args: any[]) => mockFetchZohoUserTasks(...args),
   fetchZohoTaskDetails: (...args: any[]) => mockFetchZohoTaskDetails(...args),
   fetchZohoTaskComments: (...args: any[]) => mockFetchZohoTaskComments(...args),
-  parseZohoTimesheetHours: vi.fn(() => 0),
   stripHtml: (str: string) => str ? str.replace(/<[^>]*>/g, '') : '',
   parseDurationToMinutes: (d: string) => {
     if (!d) return 0;

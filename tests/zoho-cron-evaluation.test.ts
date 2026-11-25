@@ -22,7 +22,6 @@ vi.mock('@/lib/zoho/client', () => ({
   fetchZohoTaskComments: vi.fn(),
   fetchZohoTaskDetails: vi.fn().mockResolvedValue(null),
   extractPlannedMinutesFromTask: vi.fn((duration?: string) => (duration === '8:00' ? 480 : duration === '4:00' ? 240 : 240)),
-  parseZohoTimesheetHours: vi.fn(() => 0),
   stripHtml: (s: string) => s.replace(/<[^>]*>?/gm, ''),
   buildZohoTaskDeepLink: vi.fn(() => 'https://projects.zoho.com/...'),
   parseDurationToMinutes: (s: string) => {

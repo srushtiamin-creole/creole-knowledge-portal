@@ -11,7 +11,15 @@ import {
 } from '@/lib/zoho/service';
 import { getLiveZohoSummariesWithFilter } from '@/lib/zoho/sync';
 import { parseDurationToMinutes, parseZohoTimesheetHours } from '@/lib/zoho/client';
-import { generateDynamicPerformanceSummary, evaluateWorkAndCommentMatch, calculateTimeAdherence, computeCompositeTaskScore, calculateItemizedDeductions } from '@/lib/zoho/heuristics';
+import {
+  generateDynamicPerformanceSummary,
+  evaluateWorkAndCommentMatch,
+  calculateTimeAdherence,
+  computeCompositeTaskScore,
+  calculateItemizedDeductions,
+  resolveTaskRepetitionEvaluation,
+  type WeeklyRepetitionCandidate,
+} from '@/lib/zoho/heuristics';
 import { getZohoEvaluationRules } from '@/lib/zoho/rules-store';
 
 export async function GET(request: Request) {
@@ -223,6 +231,18 @@ export async function GET(request: Request) {
             return true;
           });
 
+          const weeklyCandidates: WeeklyRepetitionCandidate[] = userDbTasks.map((row: any) => ({
+            id: String(row.id),
+            zohoTaskId: row.zoho_task_id,
+            projectId: row.zoho_project_id,
+            projectName: row.project_name,
+            taskDate: row.task_date,
+            createdTime: row.created_time,
+            syncStatus: row.sync_status,
+            name: row.task_name || '',
+            description: row.task_description,
+          }));
+
           // Helper to build a unified ZohoTaskItem with authoritative strict evaluation
           const buildTaskItemWithEvaluation = (t: any): ZohoTaskItem => {
             const plannedMins = (() => {
@@ -283,24 +303,57 @@ export async function GET(request: Request) {
             const complexityScore = raw?.complexity_score != null
               ? (raw.complexity_score > 10 ? raw.complexity_score / 10 : raw.complexity_score)
               : 8.0;
-            const repetitionScore = raw?.repetition_score != null
-              ? (raw.repetition_score > 10 ? raw.repetition_score / 10 : raw.repetition_score)
-              : 10.0;
+            const repEval = resolveTaskRepetitionEvaluation({
+              currentTask: {
+                id: String(t.id),
+                zohoTaskId: t.zoho_task_id,
+                projectId: t.zoho_project_id,
+                projectName: t.project_name,
+                taskDate: t.task_date,
+                createdTime: t.created_time,
+                syncStatus: t.sync_status,
+                name: t.task_name || '',
+                description: t.task_description,
+              },
+              weeklyCandidates,
+              storedRepetitionScore: raw?.repetition_score,
+              storedIsRepetitive: raw?.is_repetitive,
+              storedSimilarityPct: raw?.repetition_similarity_pct,
+              storedMatchedTaskId: raw?.matched_repetitive_task_id,
+            });
+            const repetitionScore = repEval.repetitionScore;
             
-            const effectiveTimeScore = raw?.time_score != null
+            const rawTimeNorm = raw?.time_score != null
               ? (raw.time_score > 10 ? raw.time_score / 10 : raw.time_score)
-              : timeScore;
+              : null;
+            // Honor fresh deterministic buffer evaluation when an older DB row holds a stale penalty
+            const hasStaleBufferedPenalty = rawTimeNorm !== null && timeScore === 10 && rawTimeNorm < 10;
+            const effectiveTimeScore = hasStaleBufferedPenalty
+              ? 10
+              : (rawTimeNorm ?? timeScore);
             const effectiveWorkScore = raw?.comment_quality_score != null
               ? (raw.comment_quality_score > 10 ? raw.comment_quality_score / 10 : raw.comment_quality_score)
               : workMatchScore;
-            const effectiveVariance = raw?.time_variance_minutes != null
-              ? raw.time_variance_minutes
-              : variance;
-            const effectiveTimeLabel = raw?.time_assessment_label || timeAssessmentLabel;
+            const effectiveVariance = hasStaleBufferedPenalty
+              ? variance
+              : (raw?.time_variance_minutes != null ? raw.time_variance_minutes : variance);
+            const effectiveTimeLabel = hasStaleBufferedPenalty
+              ? timeAssessmentLabel
+              : (raw?.time_assessment_label || timeAssessmentLabel);
+            let adjustedStoredOverall = storedOverallScore;
+            if (adjustedStoredOverall !== null) {
+              if (hasStaleBufferedPenalty && rawTimeNorm !== null) {
+                adjustedStoredOverall += (10 - rawTimeNorm) * activeRules.timeAdherenceWeight;
+              }
+              if (repEval.hasNewWeeklyRepetition) {
+                adjustedStoredOverall -= Math.max(0, repEval.storedRepNorm - repEval.repetitionScore) * activeRules.repetitionWeight;
+              }
+              adjustedStoredOverall = Math.max(0, Math.min(10.0, Number(adjustedStoredOverall.toFixed(1))));
+            }
 
             // Prioritize authoritative stored score from database if already evaluated
-            const overallScore = storedOverallScore !== null
-              ? storedOverallScore
+            const overallScore = adjustedStoredOverall !== null
+              ? adjustedStoredOverall
               : computeCompositeTaskScore({
                   timeScore: effectiveTimeScore,
                   commentQualityScore: effectiveWorkScore,
@@ -353,8 +406,8 @@ export async function GET(request: Request) {
               isChecklistComment: workMatchResult.isChecklistComment,
               hasPendingScope: workMatchResult.hasPendingScope,
               isPartialDelivery: workMatchResult.isPartialDelivery,
-              isRepetitive: raw?.is_repetitive || false,
-              repetitionSimilarityPct: raw?.repetition_similarity_pct || 0,
+              isRepetitive: repEval.isRepetitive,
+              repetitionSimilarityPct: repEval.repetitionSimilarityPct,
             });
 
             const evalItem = {
@@ -366,9 +419,10 @@ export async function GET(request: Request) {
               repetitionScore,
               timeVarianceMinutes: effectiveVariance,
               timeAssessmentLabel: effectiveTimeLabel,
-              isRepetitive: raw?.is_repetitive || false,
-              repetitionSimilarityPct: raw?.repetition_similarity_pct || 0,
-              matchedTaskId: raw?.matched_repetitive_task_id || null,
+              isRepetitive: repEval.isRepetitive,
+              repetitionSimilarityPct: repEval.repetitionSimilarityPct,
+              matchedTaskId: repEval.matchedTaskId,
+              matchedTaskName: repEval.matchedTaskName,
               workMatchFeedback: raw?.work_match_feedback || workMatchResult.explanation,
               summaryFeedback: performanceSummary,
               whereLacked: raw?.where_lacked || dyn.whereLacked,
@@ -384,6 +438,15 @@ export async function GET(request: Request) {
               improvements: raw?.improvements?.length ? raw.improvements : dyn.improvementItems,
               aiModelUsed: raw?.ai_model_used || 'engineering-rule-engine',
               isHistoricalLocked,
+              scoringWeights: {
+                workMatchWeight: activeRules.workMatchWeight,
+                timeAdherenceWeight: activeRules.timeAdherenceWeight,
+                complexityWeight: activeRules.complexityWeight,
+                repetitionWeight: activeRules.repetitionWeight,
+                overtimeGraceMinutes: activeRules.overtimeGraceMinutes,
+                earlyCompletionBufferMinutes: activeRules.earlyCompletionBufferMinutes,
+                nonQAReviewDeduction: activeRules.nonQAReviewDeduction,
+              },
             };
 
             return {
@@ -525,6 +588,8 @@ export async function GET(request: Request) {
             totalHoursLogged: Math.round(tillDateTotalHours * 10) / 10,
           };
 
+          const onboardedDate = (profile?.created_at as string) || (authUser.created_at as string) || null;
+
           return {
             userId: authUser.id,
             email: authUser.email || '',
@@ -532,6 +597,7 @@ export async function GET(request: Request) {
             role,
             yearsOfExperience: yearsOfExp,
             seniorityLevel,
+            onboardedDate,
             aiSubscriptions,
             seniorEmails,
             dailyEmailEnabled,

@@ -38,6 +38,7 @@ export interface ZohoUserSummary {
   role: string;
   yearsOfExperience: number;
   seniorityLevel: string;
+  onboardedDate?: string;
   aiSubscriptions: string[];
   seniorEmails?: string[];
   dailyEmailEnabled?: boolean;
@@ -46,6 +47,7 @@ export interface ZohoUserSummary {
     qaReviewTasks?: number;
     pendingTasks: number;
     delayedTasks: number;
+    clientDelayedTasks?: number;
     weeklyAvgScore: number;
     totalHoursLogged: number;
   };
@@ -54,6 +56,7 @@ export interface ZohoUserSummary {
     qaReviewTasks?: number;
     pendingTasks: number;
     delayedTasks: number;
+    clientDelayedTasks?: number;
     weeklyAvgScore: number;
     totalHoursLogged: number;
   };
@@ -204,6 +207,203 @@ export function resolveDateFilterRange(filter: DateFilterOptions): { start: stri
   };
 }
 
+export type ZohoCanonicalStatus =
+  | 'Backlog'
+  | 'In Progress'
+  | 'In QA Review'
+  | 'Completed'
+  | 'Delay & Incomplete'
+  | 'Delayed due to client';
+
+export function normalizeZohoStatus(statusRaw?: string, isQAReview?: boolean, timeAssessment?: string): ZohoCanonicalStatus {
+  const s = (statusRaw || '').trim().toLowerCase();
+  if (s.includes('delayed due to client') || s.includes('client delay') || s.includes('client')) {
+    return 'Delayed due to client';
+  }
+  if (s.includes('delay & incomplete') || s.includes('incomplete') || (s.includes('delay') && !s.includes('client')) || timeAssessment === 'OVERDUE') {
+    return 'Delay & Incomplete';
+  }
+  if (s.includes('backlog')) {
+    return 'Backlog';
+  }
+  if (isQAReview || s.includes('qa') || s.includes('review')) {
+    return 'In QA Review';
+  }
+  if (s.includes('closed') || s.includes('completed') || (s.includes('done') && !s.includes('qa'))) {
+    return 'Completed';
+  }
+  return 'In Progress';
+}
+
+export interface PerformanceInsightItem {
+  title: string;
+  category: 'consistency' | 'pacing' | 'recommendations';
+  content: string;
+}
+
+export function generateSimpleTillDateSummary(
+  user: ZohoUserSummary,
+  allTasks: ZohoTaskItem[],
+  weeklyReports?: WeeklyEvaluationReportItem[]
+): string {
+  const name = user.name || 'The engineer';
+  const firstName = (user.name || '').trim().split(' ')[0] || name;
+  const total = allTasks.length;
+  const reports = weeklyReports || [];
+
+  if (total === 0) {
+    return `To date, ${name} has not logged any tasks on the platform yet. Pattern analysis and performance insights will generate dynamically once daily work is recorded.`;
+  }
+
+  if (total < 5) {
+    return `Since recently onboarding to the platform, ${firstName} has started logging initial project tasks without an established history of recurring patterns yet. Developing accurate time estimation habits and writing descriptive daily progress notes now will help avoid common delivery mistakes as sprint workloads increase.`;
+  }
+
+  let completedCount = 0;
+  let inQACount = 0;
+  let inProgressCount = 0;
+  let delayedCount = 0;
+  let clientDelayedCount = 0;
+  let repetitiveCount = 0;
+  let lowCommentCount = 0;
+
+  for (const t of allTasks) {
+    const st = normalizeZohoStatus(t.zohoStatus, t.isQAReview, t.evaluation?.timeAssessmentLabel);
+    if (st === 'Completed') completedCount++;
+    else if (st === 'In QA Review') inQACount++;
+    else if (st === 'In Progress') inProgressCount++;
+    else if (st === 'Delayed due to client') clientDelayedCount++;
+    else if (st === 'Delay & Incomplete') delayedCount++;
+
+    if (t.evaluation?.isRepetitive || (t.evaluation?.repetitionSimilarityPct && t.evaluation.repetitionSimilarityPct >= 65)) {
+      repetitiveCount++;
+    }
+    const commentCount = (t.comments || []).length;
+    if (commentCount === 0 || (t.evaluation?.commentQualityScore != null && t.evaluation.commentQualityScore < 6)) {
+      lowCommentCount++;
+    }
+  }
+
+  // Analyze weekly patterns across all cumulative recorded weeks
+  const activeWeeks = reports.filter((w) => (w.totalTasks || 0) > 0 || (w.totalActualHours || 0) > 0);
+  const weeksWithDelays = reports.filter((w) => (w.delayedTasks || 0) > 0).length;
+  const weeksWithClientDelays = reports.filter((w) => (w.clientDelayedTasks || 0) > 0).length;
+  const weeksWithRepetition = reports.filter((w) => (w.repetitiveCount || 0) > 0).length;
+
+  const delayWeekRatio = activeWeeks.length > 0 ? weeksWithDelays / activeWeeks.length : 0;
+  const delayTaskRatio = delayedCount / total;
+  const clientWeekRatio = activeWeeks.length > 0 ? weeksWithClientDelays / activeWeeks.length : 0;
+  const clientTaskRatio = clientDelayedCount / total;
+  const repWeekRatio = activeWeeks.length > 0 ? weeksWithRepetition / activeWeeks.length : 0;
+  const repTaskRatio = repetitiveCount / total;
+  const commentRatio = lowCommentCount / total;
+
+  // Detect chronic repeated mistakes across weekly audits
+  const isChronicDelay = (delayedCount > 0 && delayTaskRatio >= 0.15) || (activeWeeks.length > 0 && delayWeekRatio >= 0.35);
+  const isChronicLowComment = lowCommentCount > 0 && commentRatio >= 0.25;
+  const isChronicRepetition = (repetitiveCount > 0 && repTaskRatio >= 0.15) || (activeWeeks.length > 0 && repWeekRatio >= 0.3);
+  const isChronicClientDelay = (clientDelayedCount > 0 && clientTaskRatio >= 0.1) || (activeWeeks.length > 0 && clientWeekRatio >= 0.25);
+
+  // Synthesize dynamic paragraph highlighting repeated patterns and what was repeatedly done despite feedback
+  if (isChronicDelay && isChronicLowComment) {
+    return `Across cumulative weekly evaluations, a clear pattern shows ${firstName} repeatedly running into the same two mistakes despite ongoing feedback. First, tasks are consistently underestimated and exceed planned hours week after week, turning active deliverables into delays. Second, daily updates repeatedly stay minimal or generic instead of detailing code changes and blockers as previously advised. To break this recurring pattern, ${firstName} must set realistic daily hour estimates, log clear technical progress notes each day, and raise blockers before deadlines slip.`;
+  }
+
+  if (isChronicDelay && isChronicRepetition) {
+    return `Across cumulative weekly evaluations, a persistent pattern is that ${firstName} repeatedly makes the same mistakes with time planning and ticket scoping despite prior feedback. Deliverables continue to run over planned estimates week after week, while multiple tickets repeatedly share generic descriptions without distinct acceptance criteria. To break this repeated cycle, ${firstName} must plan realistic daily hours and define clear, separate goals for each ticket instead of duplicating effort.`;
+  }
+
+  if (isChronicDelay) {
+    return `Across cumulative weekly evaluations, a recurring pattern is that ${firstName} repeatedly underestimates task effort despite regular feedback. Week after week, deliverables consistently take longer than planned, causing avoidable deadline slippage across sprints. To resolve this repeated issue, ${firstName} must break down large tasks into smaller daily milestones and set realistic time estimates rather than repeating the same overruns.`;
+  }
+
+  if (isChronicClientDelay) {
+    return `Across cumulative weekly evaluations, a repeated pattern is that ${firstName} leaves external dependencies idle instead of actively unblocking them. Despite earlier notes to follow up immediately on client blockers, deliverables repeatedly sit stalled for extended periods awaiting client feedback. To break this pattern, ${firstName} must proactively follow up on client dependencies every 24 to 48 hours and escalate blockers to team leads.`;
+  }
+
+  if (isChronicRepetition) {
+    return `Across cumulative weekly evaluations, a repeated pattern is that ${firstName} continues to log tickets with generic, overlapping scopes despite earlier feedback to differentiate deliverables. Tasks repeatedly share similar titles and vague requirements across sprints without distinct outcomes. To correct this ongoing mistake, ${firstName} must clearly define unique acceptance criteria for every assigned ticket.`;
+  }
+
+  if (isChronicLowComment) {
+    return `Across cumulative weekly evaluations, a continuous pattern is that ${firstName} repeatedly submits brief or surface-level daily updates despite feedback to document work thoroughly. Tasks are frequently marked with generic notes that fail to explain technical changes or test verification. To fix this recurring issue, ${firstName} must make it a daily habit to log clear, descriptive progress notes showing what was built and tested.`;
+  }
+
+  // Clean performer with no recurring mistakes
+  return `Reviewing cumulative weekly evaluations shows that ${firstName} does not have any recurring execution mistakes or negative delivery patterns. Tasks consistently finish within planned estimates, daily updates contain clear technical context, and deliverables move smoothly into QA review. To continue growing, ${firstName} should maintain this disciplined execution while taking ownership of larger feature modules.`;
+}
+
+export function generateTillDatePerformanceInsights(user: ZohoUserSummary, allTasks: ZohoTaskItem[]): PerformanceInsightItem[] {
+  let completedCount = 0;
+  let inQACount = 0;
+  let inProgressCount = 0;
+  let backlogCount = 0;
+  let delayIncompleteCount = 0;
+  let delayedClientCount = 0;
+
+  for (const t of allTasks) {
+    const st = normalizeZohoStatus(t.zohoStatus, t.isQAReview, t.evaluation?.timeAssessmentLabel);
+    if (st === 'Completed') completedCount++;
+    else if (st === 'In QA Review') inQACount++;
+    else if (st === 'In Progress') inProgressCount++;
+    else if (st === 'Backlog') backlogCount++;
+    else if (st === 'Delay & Incomplete') delayIncompleteCount++;
+    else if (st === 'Delayed due to client') delayedClientCount++;
+  }
+
+  const total = allTasks.length;
+  const name = user.name || 'The engineer';
+  const role = user.role ? `${user.role} (${user.seniorityLevel || 'Core'})` : 'Software Engineer';
+  const aiTools = (user.aiSubscriptions || []).join(', ') || 'GitHub Copilot';
+
+  // 1. Execution Consistency & QA Velocity
+  let consistencyText = '';
+  if (total === 0) {
+    consistencyText = `${name} is currently queued for initial task allocations as a ${role}. Delivery velocity and verification indicators will calibrate as tasks transition to active execution.`;
+  } else {
+    const completionRate = total > 0 ? Math.round(((completedCount + inQACount) / total) * 100) : 0;
+    consistencyText = `${name} demonstrates sustained execution velocity in their role as ${role}, with ${completedCount} tasks completed and ${inQACount} tasks successfully progressing through QA review (${completionRate}% delivery readiness). Work justification and commit evidence reflect consistent alignment with engineering acceptance standards.`;
+  }
+
+  // 2. Pacing & Dependency Management (Highlighting Client Delays vs Internal)
+  let pacingText = '';
+  if (delayedClientCount > 0) {
+    pacingText = `Schedule adherence remains well-regulated across active sprints. Notably, ${delayedClientCount} task(s) are logged under "Delayed due to client", reflecting external requirement revisions and review dependencies rather than internal developer slippage. Internal tasks demonstrate disciplined pacing within allowable buffer limits.`;
+  } else if (delayIncompleteCount > 0) {
+    pacingText = `Milestone pacing shows active momentum with zero client-attributed stalls. A small set of ${delayIncompleteCount} task(s) encountered scope adjustments or time overruns, which were contained within sprint recovery windows without disrupting dependent deliverables.`;
+  } else {
+    pacingText = `Delivery velocity reflects consistent pacing with zero client-side delays or unresolved delivery stalls across all recorded sprints. Tasks consistently advance across milestone gates within standard scheduling buffers.`;
+  }
+
+  // 3. Recommendations & Next Growth Focus
+  let recommendationsText = '';
+  if (delayedClientCount > 0) {
+    recommendationsText = `For upcoming sprints, implement proactive 48-hour dependency checkpoints for tickets with external client sign-offs to unblock progress earlier. Continue leveraging configured AI tools (${aiTools}) for automated test scaffolding and documenting technical edge cases.`;
+  } else if (total > 0 && inQACount > completedCount) {
+    recommendationsText = `Focus on accelerating QA handoff cycles and addressing open review comments promptly to convert active QA tickets into completed milestones. Maintain comprehensive commit descriptions and checklist validations using ${aiTools}.`;
+  } else {
+    recommendationsText = `Maintain high specification fidelity and architectural context in progress logs. Utilizing configured AI tooling (${aiTools}) is recommended to continue accelerating unit test generation and streamlining documentation across sprints.`;
+  }
+
+  return [
+    {
+      title: 'Execution Consistency & QA Velocity',
+      category: 'consistency',
+      content: consistencyText,
+    },
+    {
+      title: 'Pacing & Dependency Management',
+      category: 'pacing',
+      content: pacingText,
+    },
+    {
+      title: 'Recommendations & Next Growth Focus',
+      category: 'recommendations',
+      content: recommendationsText,
+    },
+  ];
+}
+
 export interface WeeklyEvaluationReportItem {
   weekNumber: number;
   year: number;
@@ -218,6 +418,8 @@ export interface WeeklyEvaluationReportItem {
   qaReviewTasks?: number;
   inProgressTasks: number;
   delayedTasks: number;
+  clientDelayedTasks?: number;
+  statusBreakdown?: Record<string, number>;
   totalTasks: number;
   donePct: number;
   repetitiveCount: number;
@@ -291,6 +493,15 @@ export function buildWeeklyPerformanceReports(user: ZohoUserSummary): WeeklyEval
     let qaReview = 0;
     let pending = 0;
     let delayed = 0;
+    let clientDelayed = 0;
+    const statusBreakdown: Record<string, number> = {
+      'Backlog': 0,
+      'In Progress': 0,
+      'In QA Review': 0,
+      'Completed': 0,
+      'Delay & Incomplete': 0,
+      'Delayed due to client': 0,
+    };
     let plannedHours = 0;
     let actualHours = 0;
     let scoreSum = 0;
@@ -301,15 +512,16 @@ export function buildWeeklyPerformanceReports(user: ZohoUserSummary): WeeklyEval
         plannedHours += Number(t.plannedHours) || 4;
         actualHours += Number(t.actualHours) || 0;
 
-        const st = (t.zohoStatus || '').toLowerCase();
-        const isClosed = st.includes('closed') || st.includes('completed') || (st.includes('done') && !st.includes('qa'));
-        const isQA = Boolean(t.isQAReview || st.includes('qa') || st.includes('review'));
+        const canonical = normalizeZohoStatus(t.zohoStatus, t.isQAReview, t.evaluation?.timeAssessmentLabel);
+        statusBreakdown[canonical] = (statusBreakdown[canonical] || 0) + 1;
 
-        if (isClosed) {
+        if (canonical === 'Completed') {
           done++;
-        } else if (isQA) {
+        } else if (canonical === 'In QA Review') {
           qaReview++;
-        } else if (t.evaluation?.timeAssessmentLabel === 'OVERDUE') {
+        } else if (canonical === 'Delayed due to client') {
+          clientDelayed++;
+        } else if (canonical === 'Delay & Incomplete') {
           delayed++;
         } else {
           pending++;
@@ -328,12 +540,13 @@ export function buildWeeklyPerformanceReports(user: ZohoUserSummary): WeeklyEval
       qaReview = 0;
       pending = 0;
       delayed = 0;
+      clientDelayed = 0;
       actualHours = 0;
       plannedHours = 0;
       scoreSum = 0;
     }
 
-    const totalTasks = done + qaReview + pending + delayed;
+    const totalTasks = tasks.length;
     const donePct = totalTasks > 0 ? Math.round((done / totalTasks) * 100) : 100;
     const repetitivenessPct = totalTasks > 0 ? Math.round((repetitiveCount / totalTasks) * 100) : 0;
     const hasActivity = actualHours > 0 || done > 0 || (tasks.length > 0 && tasks.some((t) => (t.evaluation?.overallScore ?? 0) > 0));
@@ -371,6 +584,8 @@ export function buildWeeklyPerformanceReports(user: ZohoUserSummary): WeeklyEval
       qaReviewTasks: qaReview,
       inProgressTasks: pending,
       delayedTasks: delayed,
+      clientDelayedTasks: clientDelayed,
+      statusBreakdown,
       totalTasks,
       donePct,
       repetitiveCount,

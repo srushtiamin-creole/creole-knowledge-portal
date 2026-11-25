@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { createClient } from '@/lib/supabase/client';
+import { formatMinutesToClock } from '@/lib/zoho/client';
 import {
   X,
   RefreshCw,
@@ -442,8 +443,8 @@ export function ZohoPlannedTasksModal({
                             <span className="text-xs font-semibold px-2.5 py-0.5 rounded-md bg-zinc-200/60 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300">
                               {userGroup.tasks.length} {userGroup.tasks.length === 1 ? 'task' : 'tasks'}
                             </span>
-                            <span className="text-xs font-bold px-2.5 py-0.5 rounded-md bg-[#34c4f2]/10 text-[#34c4f2] border border-[#34c4f2]/20">
-                              {userGroup.totalHours.toFixed(1)} hrs
+                            <span className="text-xs font-bold px-2.5 py-0.5 rounded-md bg-[#34c4f2]/10 text-[#34c4f2] border border-[#34c4f2]/20 tabular-nums">
+                              {formatMinutesToClock(Math.round(userGroup.totalHours * 60))} hrs
                             </span>
                           </div>
                         </div>
@@ -484,8 +485,8 @@ export function ZohoPlannedTasksModal({
 
                                   {/* Right: Time Badge + Status Badge + Chevron */}
                                   <div className="flex items-center gap-2.5 shrink-0 self-end md:self-auto">
-                                    <span className="text-xs font-bold px-2.5 py-1 rounded-md bg-zinc-100 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700">
-                                      {Number(task.planned_hours).toFixed(1)} hrs
+                                    <span className="text-xs font-bold px-2.5 py-1 rounded-md bg-zinc-100 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 tabular-nums">
+                                      {formatMinutesToClock(Math.round((Number(task.planned_hours) || 0) * 60))} hrs
                                     </span>
 
                                     {isSynced ? (

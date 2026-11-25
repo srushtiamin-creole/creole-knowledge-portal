@@ -117,10 +117,23 @@ export interface HistoricalTask {
   description?: string | null;
 }
 
+export interface WeeklyRepetitionCandidate {
+  id: string;
+  zohoTaskId?: string | null;
+  projectId?: string | null;
+  projectName?: string | null;
+  taskDate?: string | null;
+  createdTime?: string | null;
+  syncStatus?: string | null;
+  name: string;
+  description?: string | null;
+}
+
 export interface RepetitionCheckResult {
   isRepetitive: boolean;
   similarityPct: number;
   matchedTaskId: string | null;
+  matchedTaskName?: string | null;
   repetitionScore: number; // 0 - 10
   explanation: string;
 }
@@ -164,9 +177,9 @@ export interface TaskPointDeduction {
 
 /**
  * Calculates time adherence score based on strict CKP rules:
- * - Buffer: up to 5 mins more (+5m overtime) and up to 15 mins less (-15m early).
- * - E.g. for 4h planned (240m), 3h 45m to 4h 05m is full score (10/10).
- * - Beyond +5m or before -15m negatively affects score.
+ * - Buffer: up to 5 mins more (+5m overtime) and up to 30 mins less (-30m early).
+ * - E.g. for 4h planned (240m), 3h 30m to 4h 05m is full score (10/10).
+ * - Beyond +5m or before -30m negatively affects score.
  * - If 0 hours logged, returns 0 score with NOT_LOGGED label.
  */
 export function calculateTimeAdherence(
@@ -179,7 +192,7 @@ export function calculateTimeAdherence(
 
   const zeroScore = rules?.zeroHoursLoggedScore ?? 0;
   const overtimeGrace = rules?.overtimeGraceMinutes ?? 5;
-  const earlyGrace = rules?.earlyCompletionBufferMinutes ?? 15;
+  const earlyGrace = rules?.earlyCompletionBufferMinutes ?? 30;
   const earlyDeduction = rules?.earlyGapDeduction ?? 2.0;
   const overtimeDeduction = rules?.overtimeBreachDeduction ?? 2.0;
   const earlyBaseCap = Math.max(1.0, 10.0 - earlyDeduction);
@@ -206,7 +219,7 @@ export function calculateTimeAdherence(
     };
   }
 
-  // Case 2: Exact on-time or completed within 15 min early buffer (e.g. 4h planned, down to 3:45)
+  // Case 2: Exact on-time or completed within 30 min early buffer (e.g. 4h planned, down to 3:30)
   if (variance <= 0 && variance >= -earlyGrace) {
     return {
       timeScore: 10,
@@ -218,7 +231,7 @@ export function calculateTimeAdherence(
     };
   }
 
-  // Case 3: Completed too early (> 15 min early, e.g. 4h planned done in 3h 15m => 45m early)
+  // Case 3: Completed too early (> 30 min early, e.g. 4h planned done in 3h 15m => 45m early)
   if (variance < -earlyGrace) {
     const earlyGapMinutes = Math.abs(variance) - earlyGrace;
     const earlyRatio = earlyGapMinutes / safePlanned;
@@ -837,7 +850,7 @@ export function detectRepetitiveTask(
 
   const similarityPct = Math.round(maxSimilarity * 100);
 
-  // Threshold: > 60% similarity flags repetitive task
+  // Threshold: >= 60% similarity flags repetitive task
   if (similarityPct >= 60) {
     const penalty = Math.min(7.0, Number((maxSimilarity * 8.0).toFixed(1)));
     const repetitionScore = Math.max(2.0, Number((10 - penalty).toFixed(1)));
@@ -846,6 +859,7 @@ export function detectRepetitiveTask(
       isRepetitive: true,
       similarityPct,
       matchedTaskId,
+      matchedTaskName,
       repetitionScore,
       explanation: `Repetitive task detected with ${similarityPct}% similarity to previously logged task "${matchedTaskName}". Repeating identical task scopes in the same project lowers evaluation score.`
     };
@@ -855,8 +869,164 @@ export function detectRepetitiveTask(
     isRepetitive: false,
     similarityPct,
     matchedTaskId: null,
+    matchedTaskName: null,
     repetitionScore: 10,
     explanation: 'Task scope is sufficiently unique within this project.'
+  };
+}
+
+/**
+ * Returns the YYYY-MM-DD start date (6 days prior to targetDateStr) for a 7-day rolling weekly window.
+ */
+export function getRollingWeekStartDate(targetDateStr: string): string {
+  const parts = targetDateStr.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) {
+    return targetDateStr;
+  }
+  const dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+  dt.setUTCDate(dt.getUTCDate() - 6);
+  return dt.toISOString().slice(0, 10);
+}
+
+/**
+ * Filters a user's historical tasks to those in the same project within the rolling 7-day weekly
+ * window ending on `current.taskDate`, strictly excluding the current task itself and later tasks.
+ */
+export function buildWeeklyHistoricalTasks(
+  current: WeeklyRepetitionCandidate,
+  allCandidates: WeeklyRepetitionCandidate[]
+): HistoricalTask[] {
+  const currentDate = (current.taskDate || '').slice(0, 10);
+  if (!currentDate) return [];
+
+  const weekStart = getRollingWeekStartDate(currentDate);
+  const currentProjectId = (current.projectId || '').trim();
+  const currentProjectName = (current.projectName || '').trim().toLowerCase();
+
+  const sorted = [...allCandidates].sort((a, b) => {
+    const dateA = (a.taskDate || '').slice(0, 10);
+    const dateB = (b.taskDate || '').slice(0, 10);
+    if (dateA !== dateB) return dateA.localeCompare(dateB);
+    const timeA = a.createdTime || '';
+    const timeB = b.createdTime || '';
+    if (timeA !== timeB) return timeA.localeCompare(timeB);
+    return String(a.id).localeCompare(String(b.id));
+  });
+
+  const currentIdx = sorted.findIndex(
+    (c) =>
+      c.id === current.id ||
+      Boolean(current.zohoTaskId && c.zohoTaskId && c.zohoTaskId === current.zohoTaskId)
+  );
+
+  const history: HistoricalTask[] = [];
+  for (let i = 0; i < sorted.length; i++) {
+    const cand = sorted[i];
+    if (cand.syncStatus === 'queued' || cand.syncStatus === 'failed') continue;
+    if (cand.id === current.id) continue;
+    if (current.zohoTaskId && cand.zohoTaskId && cand.zohoTaskId === current.zohoTaskId) continue;
+
+    const candDate = (cand.taskDate || '').slice(0, 10);
+    if (!candDate || candDate < weekStart || candDate > currentDate) continue;
+
+    if (candDate === currentDate) {
+      if (currentIdx !== -1) {
+        if (i >= currentIdx) continue;
+      } else if (current.createdTime && cand.createdTime && cand.createdTime >= current.createdTime) {
+        continue;
+      }
+    }
+
+    const candProjectId = (cand.projectId || '').trim();
+    const candProjectName = (cand.projectName || '').trim().toLowerCase();
+    const hasBothIds =
+      Boolean(currentProjectId && currentProjectId !== '0') &&
+      Boolean(candProjectId && candProjectId !== '0');
+    const sameProject = hasBothIds
+      ? candProjectId === currentProjectId
+      : Boolean(currentProjectName && candProjectName && currentProjectName === candProjectName);
+
+    if (!sameProject) continue;
+
+    history.push({
+      id: cand.zohoTaskId || cand.id,
+      name: cand.name,
+      description: cand.description,
+    });
+  }
+
+  return history;
+}
+
+/**
+ * Resolves task repetition evaluation against the rolling 7-day weekly window,
+ * healing stored DB records that lacked repetition history.
+ */
+export function resolveTaskRepetitionEvaluation(params: {
+  currentTask: WeeklyRepetitionCandidate;
+  weeklyCandidates: WeeklyRepetitionCandidate[];
+  storedRepetitionScore?: number | null;
+  storedIsRepetitive?: boolean | null;
+  storedSimilarityPct?: number | null;
+  storedMatchedTaskId?: string | null;
+}): {
+  repetitionScore: number;
+  isRepetitive: boolean;
+  repetitionSimilarityPct: number;
+  matchedTaskId: string | null;
+  matchedTaskName: string | null;
+  hasNewWeeklyRepetition: boolean;
+  storedRepNorm: number;
+} {
+  const storedRepNorm =
+    params.storedRepetitionScore != null
+      ? (params.storedRepetitionScore > 10 ? params.storedRepetitionScore / 10 : params.storedRepetitionScore)
+      : 10.0;
+
+  if (params.storedIsRepetitive) {
+    const matched = params.weeklyCandidates.find(
+      (c) =>
+        c.id === params.storedMatchedTaskId ||
+        (params.storedMatchedTaskId && c.zohoTaskId === params.storedMatchedTaskId)
+    );
+    return {
+      repetitionScore: storedRepNorm,
+      isRepetitive: true,
+      repetitionSimilarityPct: params.storedSimilarityPct || 0,
+      matchedTaskId: params.storedMatchedTaskId || null,
+      matchedTaskName: matched?.name || null,
+      hasNewWeeklyRepetition: false,
+      storedRepNorm,
+    };
+  }
+
+  const weeklyHist = buildWeeklyHistoricalTasks(params.currentTask, params.weeklyCandidates);
+  const weeklyRep = detectRepetitiveTask(
+    params.currentTask.name,
+    params.currentTask.description,
+    weeklyHist
+  );
+
+  if (weeklyRep.isRepetitive) {
+    return {
+      repetitionScore: weeklyRep.repetitionScore,
+      isRepetitive: true,
+      repetitionSimilarityPct: weeklyRep.similarityPct,
+      matchedTaskId: weeklyRep.matchedTaskId,
+      matchedTaskName: weeklyRep.matchedTaskName || null,
+      hasNewWeeklyRepetition: params.storedRepetitionScore != null || storedRepNorm > weeklyRep.repetitionScore,
+      storedRepNorm,
+    };
+  }
+
+  return {
+    repetitionScore: storedRepNorm,
+    isRepetitive: false,
+    repetitionSimilarityPct: params.storedSimilarityPct || 0,
+    matchedTaskId: params.storedMatchedTaskId || null,
+    matchedTaskName: null,
+    hasNewWeeklyRepetition: false,
+    storedRepNorm,
   };
 }
 
@@ -1300,7 +1470,8 @@ export function generateDynamicPerformanceSummary(params: {
     improvementItems.push(`Time Limit (-${timeLost} pts): Took longer than planned. Try to finish on time or note delays early in comments.`);
   } else if (params.timeAssessmentLabel === 'UNEXPECTED_EARLY') {
     const earlyLost = Number(Math.max(0.5, 10.0 - (params.timeScore ?? 8.0)).toFixed(1));
-    improvementItems.push(`Early Completion (-${earlyLost} pts): Task finished early (>15m gap). Try to estimate time closer to actual work or add more testing.`);
+    const earlyBuffer = params.rules?.earlyCompletionBufferMinutes ?? 30;
+    improvementItems.push(`Early Completion (-${earlyLost} pts): Task finished early (>${earlyBuffer}m gap). Try to estimate time closer to actual work or add more testing.`);
   }
 
   if (!hasComments) {

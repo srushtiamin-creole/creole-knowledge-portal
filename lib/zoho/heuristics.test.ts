@@ -4,6 +4,9 @@ import {
   calculateTimeAdherence,
   evaluateWorkAndCommentMatch,
   detectRepetitiveTask,
+  getRollingWeekStartDate,
+  buildWeeklyHistoricalTasks,
+  resolveTaskRepetitionEvaluation,
   computeCompositeTaskScore,
   generateDynamicPerformanceSummary,
   detectPendingScope,
@@ -11,7 +14,7 @@ import {
 } from './heuristics';
 
 describe('Zoho Heuristics Engine', () => {
-  describe('calculateTimeAdherence (+5m / -15m Buffer)', () => {
+  describe('calculateTimeAdherence (+5m / -30m Buffer)', () => {
     it('awards 10/10 score when task is 4 hours and user logs up to 4 hours 5 minutes (+5m buffer)', () => {
       // 4 hours = 240 mins, 4:05 = 245 mins (+5 mins)
       const result = calculateTimeAdherence(240, 245);
@@ -21,11 +24,11 @@ describe('Zoho Heuristics Engine', () => {
       expect(result.explanation).toContain('Full score (10/10) awarded');
     });
 
-    it('awards 10/10 score when task is 4 hours and user logs down to 3 hours 45 minutes (-15m buffer)', () => {
-      // 4 hours = 240 mins, 3:45 = 225 mins (-15 mins)
-      const result = calculateTimeAdherence(240, 225);
+    it('awards 10/10 score when task is 4 hours and user logs down to 3 hours 30 minutes (-30m buffer)', () => {
+      // 4 hours = 240 mins, 3:30 = 210 mins (-30 mins)
+      const result = calculateTimeAdherence(240, 210);
       expect(result.timeScore).toBe(10);
-      expect(result.timeVarianceMinutes).toBe(-15);
+      expect(result.timeVarianceMinutes).toBe(-30);
       expect(result.assessmentLabel).toBe('ON_TIME');
       expect(result.explanation).toContain('Full score (10/10) awarded');
     });
@@ -37,13 +40,13 @@ describe('Zoho Heuristics Engine', () => {
       expect(result.assessmentLabel).toBe('ON_TIME');
     });
 
-    it('penalizes early completion when gap exceeds 15 minutes (e.g. 4h task done in 3h 30m)', () => {
-      // 4 hours = 240 mins, 3:30 = 210 mins (-30 mins variance, 15m beyond buffer)
-      const result = calculateTimeAdherence(240, 210);
+    it('penalizes early completion when gap exceeds 30 minutes (e.g. 4h task done in 3h 15m)', () => {
+      // 4 hours = 240 mins, 3:15 = 195 mins (-45 mins variance, 15m beyond buffer)
+      const result = calculateTimeAdherence(240, 195);
       expect(result.timeScore).toBeLessThan(10);
-      expect(result.timeVarianceMinutes).toBe(-30);
+      expect(result.timeVarianceMinutes).toBe(-45);
       expect(result.assessmentLabel).toBe('UNEXPECTED_EARLY');
-      expect(result.explanation).toContain('beyond the -15m buffer');
+      expect(result.explanation).toContain('beyond the -30m buffer');
     });
 
     it('penalizes overdue task when overtime exceeds 5-minute buffer (e.g. 4h task took 4h 15m)', () => {
@@ -309,6 +312,88 @@ Note: 1Hr of meeting is logged in this task itself.`
       expect(result.isRepetitive).toBe(false);
       expect(result.repetitionScore).toBe(10);
       expect(result.matchedTaskId).toBeNull();
+    });
+
+    it('detects weekly repetition across days in a 7-day rolling window without penalizing the first occurrence', () => {
+      expect(getRollingWeekStartDate('2026-11-25')).toBe('2026-11-19');
+      expect(getRollingWeekStartDate('2026-12-02')).toBe('2026-11-26');
+
+      const candidates = [
+        {
+          id: 't-old',
+          zohoTaskId: 'z-old',
+          projectId: 'p-1',
+          projectName: 'CKP Portal',
+          taskDate: '2026-11-10', // > 7 days ago -> ignored
+          createdTime: '2026-11-10T09:00:00Z',
+          name: 'Build user authentication and session handling',
+          description: 'Implement middleware session refresh and route protection',
+        },
+        {
+          id: 't-first',
+          zohoTaskId: 'z-first',
+          projectId: 'p-1',
+          projectName: 'CKP Portal',
+          taskDate: '2026-11-21', // within 7-day window
+          createdTime: '2026-11-21T09:00:00Z',
+          name: 'Build user authentication and session handling',
+          description: 'Implement middleware session refresh and route protection',
+        },
+        {
+          id: 't-queued',
+          zohoTaskId: null,
+          projectId: 'p-1',
+          projectName: 'CKP Portal',
+          taskDate: '2026-11-24',
+          syncStatus: 'queued', // queued draft -> ignored
+          name: 'Build user authentication and session handling',
+          description: 'Implement middleware session refresh and route protection',
+        },
+        {
+          id: 't-other-proj',
+          zohoTaskId: 'z-other-proj',
+          projectId: 'p-2',
+          projectName: 'Other Project',
+          taskDate: '2026-11-23',
+          name: 'Build user authentication and session handling',
+          description: 'Implement middleware session refresh and route protection',
+        },
+        {
+          id: 't-repeat',
+          zohoTaskId: 'z-repeat',
+          projectId: 'p-1',
+          projectName: 'CKP Portal',
+          taskDate: '2026-11-25',
+          createdTime: '2026-11-25T10:00:00Z',
+          name: 'Build user authentication and session handling',
+          description: 'Implement middleware session refresh and route protection',
+        },
+      ];
+
+      // First occurrence on 2026-11-21 ignores 2026-11-10 (too old) and future 2026-11-25
+      const firstEval = resolveTaskRepetitionEvaluation({
+        currentTask: candidates[1],
+        weeklyCandidates: candidates,
+      });
+      expect(firstEval.isRepetitive).toBe(false);
+      expect(firstEval.repetitionScore).toBe(10);
+
+      // Repeat occurrence on 2026-11-25 catches 2026-11-21 in same project & 7-day window and heals stale DB score
+      const repeatHist = buildWeeklyHistoricalTasks(candidates[4], candidates);
+      expect(repeatHist.map((h) => h.id)).toEqual(['z-first']);
+
+      const repeatEval = resolveTaskRepetitionEvaluation({
+        currentTask: candidates[4],
+        weeklyCandidates: candidates,
+        storedRepetitionScore: 100,
+        storedIsRepetitive: false,
+      });
+      expect(repeatEval.isRepetitive).toBe(true);
+      expect(repeatEval.repetitionSimilarityPct).toBeGreaterThanOrEqual(60);
+      expect(repeatEval.matchedTaskId).toBe('z-first');
+      expect(repeatEval.matchedTaskName).toBe('Build user authentication and session handling');
+      expect(repeatEval.repetitionScore).toBeLessThan(10);
+      expect(repeatEval.hasNewWeeklyRepetition).toBe(true);
     });
   });
 

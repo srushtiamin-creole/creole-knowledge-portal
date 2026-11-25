@@ -35,6 +35,7 @@ interface ZohoMetricTooltipProps {
   text: string;
   children?: React.ReactNode;
   position?: 'top' | 'bottom';
+  align?: 'center' | 'left' | 'right';
   className?: string;
   iconClassName?: string;
 }
@@ -44,10 +45,25 @@ export function ZohoMetricTooltip({
   text,
   children,
   position = 'top',
+  align = 'center',
   className = '',
   iconClassName = 'w-3 h-3',
 }: ZohoMetricTooltipProps) {
   const [isVisible, setIsVisible] = useState(false);
+
+  const horizontalBoxClass =
+    align === 'left'
+      ? 'left-0'
+      : align === 'right'
+      ? 'right-0'
+      : 'left-1/2 -translate-x-1/2';
+
+  const horizontalArrowClass =
+    align === 'left'
+      ? 'left-2'
+      : align === 'right'
+      ? 'right-2'
+      : 'left-1/2 -translate-x-1/2';
 
   return (
     <span
@@ -68,14 +84,15 @@ export function ZohoMetricTooltip({
 
       {isVisible && (
         <span
-          className={`absolute z-50 left-1/2 -translate-x-1/2 ${
+          style={{ width: 'max-content', minWidth: '240px', maxWidth: '300px' }}
+          className={`absolute z-50 ${horizontalBoxClass} ${
             position === 'top' ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
-          } w-48 sm:w-56 p-2 rounded-lg bg-zinc-900/95 dark:bg-[#1a1a1a]/95 text-white dark:text-zinc-100 text-[11px] leading-snug shadow-xl border border-zinc-700/60 pointer-events-none backdrop-blur-xs animate-in fade-in zoom-in-95 duration-100 block text-left font-normal normal-case tracking-normal`}
+          } p-2.5 rounded-xl bg-zinc-900/95 dark:bg-[#1a1a1a]/95 text-white dark:text-zinc-100 text-[11px] leading-relaxed shadow-xl border border-zinc-700/60 pointer-events-none backdrop-blur-xs animate-in fade-in zoom-in-95 duration-100 block text-left font-normal normal-case tracking-normal whitespace-normal`}
         >
           {title && <strong className="block font-bold text-xs text-[#34c4f2] mb-0.5">{title}</strong>}
           <span>{text}</span>
           <span
-            className={`absolute left-1/2 -translate-x-1/2 border-4 border-transparent ${
+            className={`absolute ${horizontalArrowClass} border-4 border-transparent ${
               position === 'top'
                 ? 'top-full -mt-px border-t-zinc-900/95 dark:border-t-[#1a1a1a]/95'
                 : 'bottom-full -mb-px border-b-zinc-900/95 dark:border-b-[#1a1a1a]/95'
