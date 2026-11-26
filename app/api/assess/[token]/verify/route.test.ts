@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { NextRequest } from 'next/server';
 import { POST } from './route';
 
 const { state, mockFrom } = vi.hoisted(() => {
@@ -59,7 +60,7 @@ vi.mock('@/lib/supabase/admin', () => ({
 }));
 
 function makeRequest(body: unknown) {
-  return new Request('http://localhost/api/assess/token123/verify', {
+  return new NextRequest('http://localhost/api/assess/token123/verify', {
     method: 'POST',
     body: JSON.stringify(body),
   });

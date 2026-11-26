@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { NextRequest } from 'next/server';
 import { POST } from './route';
 
 const { state, mockFrom, mockResolveInvite } = vi.hoisted(() => {
@@ -39,25 +40,25 @@ describe('POST /api/assess/[token]/complete', () => {
   });
 
   it('returns 404 for an unknown token', async () => {
-    const res = await POST(new Request('http://localhost', { method: 'POST' }), makeParams());
+    const res = await POST(new NextRequest('http://localhost', { method: 'POST' }), makeParams());
     expect(res.status).toBe(404);
   });
 
   it('returns 410 when the invite is already revoked', async () => {
     state.invite = { id: 'inv1', session_id: 's1', status: 'revoked' };
-    const res = await POST(new Request('http://localhost', { method: 'POST' }), makeParams());
+    const res = await POST(new NextRequest('http://localhost', { method: 'POST' }), makeParams());
     expect(res.status).toBe(410);
   });
 
   it('returns 410 when the invite is already expired', async () => {
     state.invite = { id: 'inv1', session_id: 's1', status: 'expired' };
-    const res = await POST(new Request('http://localhost', { method: 'POST' }), makeParams());
+    const res = await POST(new NextRequest('http://localhost', { method: 'POST' }), makeParams());
     expect(res.status).toBe(410);
   });
 
   it('marks the invite and session completed', async () => {
     state.invite = { id: 'inv1', session_id: 's1', status: 'in_progress' };
-    const res = await POST(new Request('http://localhost', { method: 'POST' }), makeParams());
+    const res = await POST(new NextRequest('http://localhost', { method: 'POST' }), makeParams());
 
     expect(res.status).toBe(200);
     const body = await res.json();

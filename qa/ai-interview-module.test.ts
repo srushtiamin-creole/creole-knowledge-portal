@@ -39,14 +39,14 @@ vi.mock('@/lib/supabase/admin', () => ({
   supabaseAdmin: {
     storage: {
       from: vi.fn().mockReturnValue({
-        upload: (...args: any[]) => mockUpload(...args),
-        remove: (...args: any[]) => mockRemove(...args),
+        upload: (...args: any[]) => (mockUpload as (...a: any[]) => unknown)(...args),
+        remove: (...args: any[]) => (mockRemove as (...a: any[]) => unknown)(...args),
       }),
     },
     from: vi.fn().mockImplementation((table: string) => {
       if (table === 'ai_interviews') {
         return {
-          insert: (...args: any[]) => mockInsert(...args),
+          insert: (...args: any[]) => (mockInsert as (...a: any[]) => unknown)(...args),
           select: (cols: string) => {
             // POST verify path: .select().eq().single()
             return {
@@ -56,7 +56,7 @@ vi.mock('@/lib/supabase/admin', () => ({
               },
             };
           },
-          update: (...args: any[]) => mockVerifyUpdate(...args),
+          update: (...args: any[]) => (mockVerifyUpdate as (...a: any[]) => unknown)(...args),
         };
       }
       if (table === 'interview_sessions') {

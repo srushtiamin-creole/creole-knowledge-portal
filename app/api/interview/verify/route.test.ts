@@ -20,7 +20,7 @@ const { mockSingleProfile, mockSingleInterview, mockUpdateEq, mockUpdate, mockAt
     mockSingleInterview: vi.fn(),
     mockUpdateEq,
     mockAtomicMaybeSingle,
-    mockUpdate: vi.fn(() => chain),
+    mockUpdate: vi.fn((_arg?: unknown) => chain),
     chain,
     mockCookiesGet,
   };

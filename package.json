@@ -10,7 +10,7 @@
     "lint:report": "eslint . --format json --output-file reports/eslint-report.json || true",
     "format:check": "prettier --check . || true",
     "format:report": "prettier --check . > reports/prettier-report.txt 2>&1 || true",
-    "test": "vitest run || true",
+    "test": "vitest run",
     "test:e2e": "playwright test",
     "test:e2e:headed": "playwright test --headed",
     "test:e2e:report": "playwright show-report",

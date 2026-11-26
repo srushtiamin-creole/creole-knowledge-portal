@@ -1,19 +1,32 @@
 #!/bin/bash
 
-# CI/CD Local Test Script
-# Use this to verify quality checks before pushing
+# Local quality gate. Lint and unit tests are blocking.
+# Report-only scripts below are best-effort and must not hide a failed gate.
 
-echo "🚀 Starting Local Quality Gate Simulation..."
+set -euo pipefail
+
+echo "Starting local quality gate..."
 
 mkdir -p reports
 
-echo "🧐 Running ESLint..."
-npm run lint:report
-echo "✨ Running Prettier..."
-npm run format:check
-echo "📦 Running NPM Audit..."
-npm run audit:report
-echo "🧪 Running Unit Tests..."
-npm run test:report
+lint_status=0
+test_status=0
 
-echo "✅ Local checks complete. Check the 'reports' directory for details."
+echo "Running ESLint (blocking)..."
+npm run lint || lint_status=$?
+
+echo "Running unit tests (blocking)..."
+npm test || test_status=$?
+
+echo "Writing best-effort reports (non-blocking)..."
+npm run lint:report || true
+npm run format:report || true
+npm run audit:report || true
+npm run test:report || true
+
+if [ "$lint_status" -ne 0 ] || [ "$test_status" -ne 0 ]; then
+  echo "Quality gate failed (lint exit ${lint_status}, test exit ${test_status})."
+  exit 1
+fi
+
+echo "Quality gate passed. Reports are in the reports/ directory."

@@ -90,7 +90,7 @@ describe('google-drive-recorder', () => {
       vi.spyOn(google.auth.JWT.prototype, 'getAccessToken').mockResolvedValue({
         token: 'mock-oauth-token',
         res: null as any,
-      });
+      } as any);
 
       const mockFetch = vi.fn().mockResolvedValue({
         ok: true,

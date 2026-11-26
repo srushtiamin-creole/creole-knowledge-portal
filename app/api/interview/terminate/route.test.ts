@@ -8,7 +8,7 @@ const { mockSingleAi, mockSingleSession, mockSingleInvite, mockUpdateEq, mockUpd
     mockSingleSession: vi.fn(),
     mockSingleInvite: vi.fn(),
     mockUpdateEq,
-    mockUpdate: vi.fn(() => ({ eq: mockUpdateEq })),
+    mockUpdate: vi.fn((_payload?: unknown) => ({ eq: mockUpdateEq })),
   };
 });
 
@@ -22,7 +22,7 @@ vi.mock('@/lib/supabase/admin', () => ({
         select: vi.fn().mockReturnValue({
           eq: vi.fn().mockReturnValue({ single: singleFn }),
         }),
-        update: (...args: any[]) => mockUpdate(...args),
+        update: (payload?: unknown) => mockUpdate(payload),
         insert: vi.fn().mockReturnValue(Promise.resolve({ data: null, error: null })),
       };
     }),

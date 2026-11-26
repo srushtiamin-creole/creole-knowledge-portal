@@ -85,12 +85,12 @@ describe('POST /api/interviews/[id]/generate', () => {
 
   it('returns the session-not-found error when the session does not exist', async () => {
     state.session = null;
-    const res = await POST(makeReq(), makeParams('missing'));
+    const res = (await POST(makeReq(), makeParams('missing')))!;
     expect(res.status).toBe(404);
   });
 
   it('falls back to LLM-generated questions when no question_bank_ids are provided', async () => {
-    const res = await POST(makeReq({}), makeParams());
+    const res = (await POST(makeReq({}), makeParams()))!;
     const body = await res.json();
     expect(res.status).toBe(200);
     expect(body.total_count).toBe(1);
@@ -109,7 +109,7 @@ describe('POST /api/interviews/[id]/generate', () => {
       },
     ];
 
-    const res = await POST(makeReq({ question_bank_ids: ['bank-1'], duration_minutes: 10 }), makeParams());
+    const res = (await POST(makeReq({ question_bank_ids: ['bank-1'], duration_minutes: 10 }), makeParams()))!;
     const body = await res.json();
     expect(res.status).toBe(200);
     // Since mock state.insertedQuestions has length 1, total_count is 1
@@ -132,7 +132,7 @@ describe('POST /api/interviews/[id]/generate', () => {
 
   it('returns a 500 when the question-bank lookup errors', async () => {
     state.bankError = { message: 'bank lookup failed' };
-    const res = await POST(makeReq({ question_bank_ids: ['bank-1'] }), makeParams());
+    const res = (await POST(makeReq({ question_bank_ids: ['bank-1'] }), makeParams()))!;
     const body = await res.json();
     expect(res.status).toBe(500);
     expect(body.error).toBe('bank lookup failed');
@@ -140,7 +140,7 @@ describe('POST /api/interviews/[id]/generate', () => {
 
   it('returns a 400 when none of the selected question-bank IDs resolve', async () => {
     state.bankRows = [];
-    const res = await POST(makeReq({ question_bank_ids: ['missing-id'] }), makeParams());
+    const res = (await POST(makeReq({ question_bank_ids: ['missing-id'] }), makeParams()))!;
     const body = await res.json();
     expect(res.status).toBe(400);
     expect(body.error).toMatch(/None of the selected/);
@@ -148,14 +148,14 @@ describe('POST /api/interviews/[id]/generate', () => {
 
   it('returns a 500 when inserting the generated questions fails', async () => {
     state.insertError = { message: 'insert failed' };
-    const res = await POST(makeReq({}), makeParams());
+    const res = (await POST(makeReq({}), makeParams()))!;
     const body = await res.json();
     expect(res.status).toBe(500);
     expect(body.error).toBe('insert failed');
   });
 
   it('treats an unparseable request body as an empty object and still generates questions', async () => {
-    const res = await POST({ json: async () => { throw new Error('boom'); } } as any, makeParams());
+    const res = (await POST({ json: async () => { throw new Error('boom'); } } as any, makeParams()))!;
     const body = await res.json();
     expect(res.status).toBe(200);
     expect(body.total_count).toBe(1);

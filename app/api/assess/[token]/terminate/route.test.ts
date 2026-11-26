@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { NextRequest } from 'next/server';
 import { POST } from './route';
 
 const { state, mockFrom, mockResolveInvite } = vi.hoisted(() => {
@@ -39,7 +40,7 @@ vi.mock('@/lib/ai-interview/invite-token', () => ({
 }));
 
 function makeRequest(body: unknown) {
-  return new Request('http://localhost/api/assess/token123/terminate', {
+  return new NextRequest('http://localhost/api/assess/token123/terminate', {
     method: 'POST',
     body: JSON.stringify(body),
   });

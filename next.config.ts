@@ -6,11 +6,15 @@ const nextConfig: NextConfig = {
   basePath,
   assetPrefix: basePath || undefined,
   reactStrictMode: true,
+  // Follow-up: 24 react-hooks errors in interview/Zoho UI. Do not rewrite those
+  // modules here. `npm run lint` still fails honestly; turn this off after they are fixed.
   eslint: {
     ignoreDuringBuilds: true,
   },
+  // Was silenced in 3c86dac to avoid Docker CI OOM. Typecheck is on again; if OOM
+  // returns, run `tsc --noEmit` as a separate job with more memory instead of ignoring.
   typescript: {
-    ignoreBuildErrors: true,
+    ignoreBuildErrors: false,
   },
   // Allow access to remote image placeholder.
   images: {

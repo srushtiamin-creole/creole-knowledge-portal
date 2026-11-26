@@ -155,7 +155,7 @@ describe('AI Interview Module API Endpoints', () => {
       }),
     });
 
-    const res = await parseSession(req, { params: Promise.resolve({ id: 'test-session-123' }) });
+    const res = (await parseSession(req, { params: Promise.resolve({ id: 'test-session-123' }) }))!;
     const json = await res.json();
 
     expect(res.status).toBe(200);
@@ -167,7 +167,7 @@ describe('AI Interview Module API Endpoints', () => {
       method: 'POST',
     });
 
-    const res = await generateQuestions(req, { params: Promise.resolve({ id: 'test-session-123' }) });
+    const res = (await generateQuestions(req, { params: Promise.resolve({ id: 'test-session-123' }) }))!;
     const json = await res.json();
 
     expect(res.status).toBe(200);
