@@ -545,6 +545,7 @@ export async function runDailyZohoEvaluationCron(
                 is_qa_review: isQAReview,
                 planned_hours: plannedHours,
                 actual_hours: actualHours,
+                // Note: planned_minutes and actual_minutes are GENERATED ALWAYS columns in Postgres and must NOT be in upsert
                 task_date: taskDateStr,
                 zoho_link: zohoLink,
                 created_time: raw.created_time_long

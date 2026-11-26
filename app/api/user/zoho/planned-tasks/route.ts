@@ -98,7 +98,7 @@ export async function GET(req: Request) {
 
     let query = supabaseAdmin
       .from('zoho_tasks')
-      .select('id, zoho_project_id, project_name, task_name, task_description, planned_hours, task_date, zoho_status, created_time')
+      .select('id, zoho_project_id, project_name, task_name, task_description, planned_hours, planned_minutes, task_date, zoho_status, created_time')
       .eq('user_id', userId);
 
     if (dateParam) {
@@ -188,6 +188,7 @@ export async function POST(req: Request) {
     }
 
     // Single Table insert: public.zoho_tasks
+    // Note: planned_minutes is a GENERATED ALWAYS column in Postgres and must NOT be in insert payload
     const basePayload: Record<string, any> = {
       user_id: userId,
       zoho_project_id: zohoProjectId || 'ckp_main',
@@ -205,7 +206,7 @@ export async function POST(req: Request) {
     let { data: inserted, error } = await supabaseAdmin
       .from('zoho_tasks')
       .insert({ ...basePayload, sync_status: 'queued' })
-      .select('id, zoho_project_id, project_name, task_name, task_description, planned_hours, task_date, zoho_status, created_time')
+      .select('id, zoho_project_id, project_name, task_name, task_description, planned_hours, planned_minutes, task_date, zoho_status, created_time')
       .single();
 
     // Fallback if sync_status column is not yet migrated in zoho_tasks table
@@ -213,7 +214,7 @@ export async function POST(req: Request) {
       const fallback = await supabaseAdmin
         .from('zoho_tasks')
         .insert(basePayload)
-        .select('id, zoho_project_id, project_name, task_name, task_description, planned_hours, task_date, zoho_status, created_time')
+        .select('id, zoho_project_id, project_name, task_name, task_description, planned_hours, planned_minutes, task_date, zoho_status, created_time')
         .single();
       inserted = fallback.data;
       error = fallback.error;
@@ -314,6 +315,7 @@ export async function PUT(req: Request) {
     }
 
     // Update the existing row in public.zoho_tasks
+    // Note: planned_minutes is a GENERATED ALWAYS column in Postgres and must NOT be in update payload
     const updatePayload: Record<string, any> = {
       zoho_project_id: zohoProjectId || 'ckp_main',
       project_name: String(projectName).trim(),
@@ -331,7 +333,7 @@ export async function PUT(req: Request) {
       .update(updatePayload)
       .eq('id', id)
       .eq('user_id', userId)
-      .select('id, zoho_project_id, project_name, task_name, task_description, planned_hours, task_date, zoho_status, created_time')
+      .select('id, zoho_project_id, project_name, task_name, task_description, planned_hours, planned_minutes, task_date, zoho_status, created_time')
       .single();
 
     if (error) {

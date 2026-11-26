@@ -42,6 +42,9 @@ vi.mock('@/lib/zoho/client', () => ({
     return Number.isNaN(num) ? 0 : Math.round(num * 60);
   },
   formatZohoDurationToClock: (d: any) => (d ? String(d) : '0:00'),
+  formatPlannedHoursToClock: (d: any, mins?: number) => (mins ? `${Math.floor(mins / 60)}:${(mins % 60).toString().padStart(2, '0')}` : d ? String(d) : '0:00'),
+  formatLoggedHoursToClock: (d: any, mins?: number) => (mins ? `${Math.floor(mins / 60)}:${(mins % 60).toString().padStart(2, '0')}` : d ? String(d) : '0:00'),
+  parsePlannedHoursToMinutes: (d: any) => (d ? Math.round(Number(d) * 60) : 0),
 }));
 
 import { runDailyZohoEvaluationCron } from '@/lib/zoho/cron';

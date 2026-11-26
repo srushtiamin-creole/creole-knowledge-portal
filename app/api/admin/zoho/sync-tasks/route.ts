@@ -59,20 +59,24 @@ export async function GET(req?: any) {
       day: '2-digit',
     }).format(new Date());
 
-    const selectColumns = 'id, user_id, project_name, task_name, task_description, planned_hours, task_date, zoho_status, zoho_task_id, zoho_link, created_time';
+    const selectColumns = 'id, user_id, project_name, task_name, task_description, planned_hours, planned_minutes, task_date, zoho_status, zoho_task_id, zoho_link, created_time';
 
     let tasksQuery: any = supabaseAdmin
       .from('zoho_tasks')
       .select(selectColumns);
 
-    // If caller explicitly asked for a specific single date that is not "all", "queue", or today:
-    if (dateParam && dateParam !== 'all' && dateParam !== 'queue' && dateParam !== todayIST) {
+    // Filter strategy:
+    // - Specific date requested (e.g. ?date=2026-11-26): filter strictly by that date
+    // - 'all': return all dates without date filter
+    // - Default / 'queue': show today's date and upcoming dates (task_date >= todayIST)
+    //   This ensures today's tasks and tomorrow's planned tasks are visible in the queue,
+    //   while past dates (< todayIST) are excluded/purged.
+    if (dateParam && dateParam !== 'all' && dateParam !== 'queue') {
       tasksQuery = tasksQuery.eq('task_date', dateParam);
+    } else if (dateParam === 'all') {
+      // Return across all dates without date filter
     } else {
-      // Show today's tasks (25th), future planned tasks (26th), and any pending queued tasks from past/present
-      if (typeof tasksQuery.or === 'function') {
-        tasksQuery = tasksQuery.or(`task_date.gte.${todayIST},zoho_status.eq.Planned,zoho_task_id.is.null,zoho_task_id.like.temp_%`);
-      }
+      tasksQuery = tasksQuery.gte('task_date', todayIST);
     }
 
     if (typeof tasksQuery.order === 'function') {
@@ -144,9 +148,23 @@ export async function GET(req?: any) {
       const uInfo = userInfoMap.get(t.user_id);
       const email = String(uInfo?.email || t.user_email || '');
       const fallbackName = email ? formatUserName(email) : 'Developer';
+
+      let queueReason: string | undefined = undefined;
+      if (!isRealSynced) {
+        if (t.zoho_project_id === 'ckp_main' || !t.zoho_project_id || !/^\d+$/.test(String(t.zoho_project_id))) {
+          queueReason = `Project "${t.project_name}" does not have an active weekly sprint parent task (W{Week}) in Zoho Projects.`;
+        } else if (t.task_date > todayIST) {
+          queueReason = `Scheduled for upcoming date (${t.task_date}) — waiting for daily morning cron at 08:45 AM IST or manual admin sync.`;
+        } else {
+          queueReason = `Awaiting parent task synchronization in Zoho Projects for "${t.project_name}". Create weekly parent task in Zoho and click Sync.`;
+        }
+      }
+
       return {
         ...t,
+        planned_minutes: t.planned_minutes || (t.planned_hours ? Math.round(Number(t.planned_hours) * 60) : 0),
         sync_status: isRealSynced ? 'synced' : 'queued',
+        queue_reason: queueReason,
         user_name: uInfo?.name || fallbackName,
         user_email: email,
       };

@@ -37,6 +37,7 @@ export interface PlannedTaskItem {
   projectName: string;
   taskTitle: string;
   plannedHours: number;
+  plannedMinutes?: number;
   description?: string;
   createdAt: string;
   targetDate: string;
@@ -386,6 +387,9 @@ export default function ZohoNextDayPlanner({
               projectName: t.project_name,
               taskTitle: t.task_name,
               plannedHours: Number(t.planned_hours),
+              plannedMinutes: t.planned_minutes != null && Number(t.planned_minutes) > 0
+                ? Number(t.planned_minutes)
+                : Math.round((Number(t.planned_hours) || 0) * 60),
               description: t.task_description,
               createdAt: t.created_time || new Date().toISOString(),
               targetDate: t.task_date,
@@ -408,6 +412,38 @@ export default function ZohoNextDayPlanner({
               }
             } catch {
               // Ignore storage errors
+            }
+
+            // Automatically attempt persisting pending local tasks to the server
+            if (pendingLocal.length > 0) {
+              for (const pending of pendingLocal) {
+                void fetch('/api/user/zoho/planned-tasks', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    projectName: pending.projectName,
+                    zohoProjectId: 'ckp_main',
+                    taskName: pending.taskTitle,
+                    taskDescription: pending.description,
+                    plannedHours: formatMinutesToHHMM(pending.plannedMinutes || Math.round((pending.plannedHours || 0) * 60)),
+                    targetDate: pending.targetDate,
+                    userEmail: userEmail || undefined,
+                  }),
+                })
+                  .then(async (res) => {
+                    if (res.ok) {
+                      const json = await res.json();
+                      if (json?.task?.id && isMounted) {
+                        setTasks((prev) => {
+                          const updated = prev.map((t) => (t.id === pending.id ? { ...t, id: json.task.id } : t));
+                          saveTasks(updated);
+                          return updated;
+                        });
+                      }
+                    }
+                  })
+                  .catch(() => {});
+              }
             }
             return;
           }
@@ -469,7 +505,7 @@ export default function ZohoNextDayPlanner({
     setEditingTaskId(task.id);
     setTaskTitle(task.taskTitle);
     setDescription(task.description || '');
-    setPlannedHoursInput(formatMinutesToHHMM(Math.round(task.plannedHours * 60)));
+    setPlannedHoursInput(formatMinutesToHHMM(task.plannedMinutes || Math.round(task.plannedHours * 60)));
 
     // Sync project name
     const projMatch = projectOptions.find(
@@ -656,6 +692,7 @@ export default function ZohoNextDayPlanner({
               projectName: selectedProj,
               taskTitle: taskTitle.trim(),
               plannedHours: parsedDuration.decimalHours,
+              plannedMinutes: parsedDuration.totalMinutes,
               description: description.trim(),
             }
           : t
@@ -691,6 +728,7 @@ export default function ZohoNextDayPlanner({
       projectName: selectedProj,
       taskTitle: taskTitle.trim(),
       plannedHours: parsedDuration.decimalHours,
+      plannedMinutes: parsedDuration.totalMinutes,
       description: description.trim(),
       createdAt: new Date().toISOString(),
       targetDate: nextWorkingDay.dateStr,
@@ -729,7 +767,7 @@ export default function ZohoNextDayPlanner({
       } else {
         const errJson = await res.json().catch(() => ({}));
         console.error('[ZohoNextDayPlanner] Server rejected planned task:', errJson);
-        if (res.status === 400 || res.status === 403) {
+        if (res.status === 400 || res.status === 403 || res.status >= 500) {
           setTasks((prev) => prev.filter((t) => t.id !== tempId));
           alert(errJson.error || 'Failed to save task to server.');
         }
@@ -896,7 +934,7 @@ export default function ZohoNextDayPlanner({
                                 </span>
                               </div>
                               <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-zinc-200 dark:bg-zinc-700 text-zinc-700 dark:text-zinc-300 shrink-0 tabular-nums">
-                                {formatMinutesToClock(Math.round(t.plannedHours * 60))} hrs
+                                {formatMinutesToClock(t.plannedMinutes || Math.round(t.plannedHours * 60))} hrs
                               </span>
                             </button>
                           ))
@@ -1274,7 +1312,7 @@ export default function ZohoNextDayPlanner({
 
                     <div className="flex items-center gap-3 shrink-0">
                       <span className="text-xs font-black px-2.5 py-1 rounded-xl bg-teal-500/10 text-teal-700 dark:text-teal-300 tabular-nums">
-                        {formatMinutesToClock(Math.round(item.plannedHours * 60))} hrs
+                        {formatMinutesToClock(item.plannedMinutes || Math.round(item.plannedHours * 60))} hrs
                       </span>
 
                       {!cutoffStatus.isLocked && (
@@ -1342,7 +1380,7 @@ export default function ZohoNextDayPlanner({
                     {viewingTask.projectName}
                   </span>
                   <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-zinc-800 text-zinc-300">
-                    {formatMinutesToClock(Math.round(viewingTask.plannedHours * 60))} hrs
+                    {formatMinutesToClock(viewingTask.plannedMinutes || Math.round(viewingTask.plannedHours * 60))} hrs
                   </span>
                 </div>
                 <h3 className="text-sm sm:text-base font-bold text-white break-words">

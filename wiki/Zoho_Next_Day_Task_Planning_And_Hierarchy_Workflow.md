@@ -198,20 +198,19 @@ flowchart TD
      * Discovers Weekly Main Task (`W{WeekNumber}`).
      * **Strict Zero-Fallback Policy**: If the PM has not yet created the target week's parent task in Zoho Projects by 8:45 AM, the cron **skips Zoho creation completely** and leaves all tasks safely queued in CKP (`sync_status = 'queued'`). It **never** attaches tasks to older weeks (e.g. `W46`).
      * Creates `Week {WeekNumber} - Placeholder Task` and developer subtask containers (`srushti 40`, `priya 16`, `others 20`) as equal siblings under the parent task (strictly unassigned).
-  2. **Push Today's Tasks to Zoho**:
+  2. **Push Today's Tasks to Zoho & Stale Queue Cleanup**:
+     * **Automatic Stale Queue Purge**: Before task ingestion, the cron automatically deletes all unsynced/queued tasks from previous dates (`task_date < targetDate`). This ensures past dates' un-synced entries do not accumulate or linger indefinitely. Already-synced tasks (`sync_status = 'synced'` with permanent Zoho IDs) are strictly preserved and never deleted.
      * Queries queued planned tasks for the target date.
      * Creates each task under the developer's subtask bucket in Zoho with duration label `[4.0 hrs]`.
      * Updates database record status to `'Open'` with the generated `zoho_task_id` and deep link.
      * Dispatches the **Morning 8:45 AM Admin Summary Digest Email** with developer names and task counts.
-  3. **Admin Multi-Date Queue & Real-Time Sync**:
-     * **Multi-Date Chronological Queue**: When viewing planned tasks in the Admin Console, tasks are ordered ascending by target date (`a.localeCompare(b)`):
-       - Today's tasks (e.g. 25th) appear at the top with their target date header. If any 25th task is still queued after the morning cron, it remains visible for monitoring or manual re-sync.
-       - Tomorrow's tasks (e.g. 26th) submitted by developers during the day appear directly in the queue below the 25th tasks.
+  3. **Admin Current-Date Queue & Real-Time Sync**:
+     * **Current-Date Focused Queue**: By default, the Admin Queue (`GET /api/admin/zoho/sync-tasks`) strictly filters by the current date (`todayIST`), displaying only today's actionable queued tasks and preventing past date tasks from cluttering the queue. Specific dates can still be inspected via `?date=YYYY-MM-DD`.
      * **Real-Time Dynamic Synchronization**: The Admin Console connects to Supabase Realtime (`zoho_tasks`) and runs active window-focus and 4-5s background polling:
-       - **Task Creation**: When a developer adds a task for tomorrow (26th), it appears instantly in the queue.
+       - **Task Creation**: When a developer adds a task, it appears instantly in the queue.
        - **Task Updates**: When a developer updates task title, description, or hours, changes reflect in real time.
        - **Task Deletions**: When a developer deletes a planned task, it is removed instantly from the Admin Queue and the badge count decrements immediately.
-     * **Multi-Date On-Demand Ingestion**: Clicking **"Sync Queued to Zoho"** collects all queued dates and pushes all pending deliverables to Zoho Projects without date truncation.
+     * **On-Demand Ingestion**: Clicking **"Sync Queued to Zoho"** pushes pending deliverables for the target date to Zoho Projects under the active sprint hierarchy.
   4. **Admin Manual "Sync Task" Trigger**:
      * In Admin Console, if parent task was missing at 8:45 AM, clicking **"Sync Task"** runs this exact sync workflow on demand once the PM adds the parent task in Zoho.
 
@@ -413,4 +412,72 @@ When the morning 8:45 AM cron or an admin triggers synchronization:
 3. **Queue Removal**:
    * Because the modal and queue queries filter strictly for un-synced items (`sync_status = 'queued'` or `zoho_task_id.like.temp_%` or `zoho_status = 'Planned'`), the database update atomically removes the task from the queue list.
    * If task creation fails, the task remains flagged in the queue (`sync_status = 'failed'`) without data loss, ready for retry.
+
+---
+
+## ⏱️ 13. Duration & Clock Hour Representation Architecture
+
+### Problem Context & Root Cause Resolution
+Planned durations submitted by developers in the Next-Day Planner are often entered in clock format (e.g. `1 hour 35 minutes` = 95 minutes, or `1 hour 25 minutes` = 85 minutes).
+* Previously, dividing minutes by 60 produced decimal fractions like `95 / 60 = 1.5833...` stored as `1.58` and `85 / 60 = 1.4166...` stored as `1.42` in `zoho_tasks.planned_hours` without recording `planned_minutes`.
+* When duration formatters designed for Zoho timesheets (`H.MM` format where `.MM` represents literal logged minutes 00–59) parsed `.58` and `.42`, they mistook the decimal fraction for literal minutes (because `58 <= 59` and `42 <= 59`), resulting in distorted representations `01:58` and `01:42` in Zoho Projects and UI dashboards.
+
+### Unified Fix & End-to-End Consistency
+1. **Database Schema & Storage (`planned_minutes` Generated Column)**:
+   * In Supabase PostgreSQL, `planned_minutes INT GENERATED ALWAYS AS (ROUND(planned_hours * 60)) STORED` and `actual_minutes INT GENERATED ALWAYS AS (ROUND(actual_hours * 60)) STORED` are generated columns.
+   * `app/api/user/zoho/planned-tasks/route.ts` records `planned_hours: Number((parsedMinutes / 60).toFixed(2))` (e.g. `1.58`, `1.42`), which Postgres automatically evaluates into `planned_minutes: 95` and `planned_minutes: 85`.
+   * Generated columns must NEVER be provided in `INSERT`, `UPDATE`, or `UPSERT` payloads (which causes PostgreSQL error `428C9`).
+   * `SELECT` queries across all routes (`GET /api/user/zoho/planned-tasks`, `/api/admin/zoho/sync-tasks`) retrieve `planned_minutes`.
+2. **Admin Queue Filter Strategy (`GET /api/admin/zoho/sync-tasks`)**:
+   * Queue queries without a specific date parameter use `task_date >= todayIST` to include today's tasks and upcoming / tomorrow's planned tasks while excluding and purging past dates.
+   * `ZohoPlannedTasksModal` groups queued tasks by target date with separate headings (`Today` and `Tomorrow / Upcoming`).
+3. **Optimistic Local Storage Auto-Recovery (`ZohoNextDayPlanner`)**:
+   * If a network or server issue occurs during task creation, optimistic tasks with temporary IDs (`task_...`) preserved in `localStorage` are automatically re-persisted to `/api/user/zoho/planned-tasks` upon subsequent mount.
+4. **Zoho Task Creation & Ingestion (`lib/zoho/planned-task-sync.ts`)**:
+   * Computes `totalMinutes = task.planned_minutes || parsePlannedHoursToMinutes(task.planned_hours) || Math.round(Number(task.planned_hours) * 60)`.
+   * Passes exact `01:35` and `01:25` into Zoho task creation fields: `duration: '01:35'`, `work: '01:35'`, and `owner_work: [{ working_hours: '1:35' }]`.
+   * Appends title duration label: `${task.task_name} [1:35 hrs]`.
+5. **User & Admin Evaluation APIs**:
+   * `app/api/user/zoho/my-evaluations/route.ts` and `app/api/admin/zoho/users/route.ts` prioritize `planned_minutes` first; if null, computes `Math.round(planned_hours * 60)`.
+   * Eliminates timesheet-dot collision on planned hours and returns both `plannedMinutes` and `actualMinutes`.
+6. **Evaluation Emails (`lib/email/templates/daily-evaluation-email.ts`)**:
+   * Uses `formatPlannedHoursToClock(task.plannedHours, task.plannedMinutes)` and `formatLoggedHoursToClock(task.actualHours, task.actualMinutes)` across HTML cards and plain text reports.
+7. **UI Modals**:
+   * `ZohoPlannedTasksModal`, `ZohoNextDayPlanner`, `ZohoReportModal`, and `ZohoTaskModal` display durations formatted directly from exact minutes using `formatMinutesToClock(...)`.
+
+---
+
+## 🔄 14. Daily Morning Task Addition & Queue Lifecycle Architecture
+
+```
+[Day N-1 (e.g. 25 Nov)]
+  Developers submit planned tasks for Day N (26 Nov) via Next-Day Planner
+  ⬇️
+[Day N 08:45 AM Morning Cron (/api/cron/monday-task-dispatch)]
+  1. Purge Phase: Deletes all stale, un-synced queued tasks with task_date < 26 Nov (e.g. 14, 24, 25 Nov)
+  2. Sync Phase: Attempts to sync all 26 Nov tasks into Zoho Projects sprint hierarchy
+  3. Status Split:
+     * Successfully added -> Assigned real Zoho ID, sync_status = 'synced' (leaves queue)
+     * Not added / failed -> sync_status = 'queued' (remains in queue)
+  ⬇️
+[Day N 09:00 AM Onwards: Portal Opens & Developers Plan for Day N+1 (27 Nov)]
+  * Developers add planned deliverables for 27 Nov
+  * Tasks saved in zoho_tasks with task_date = '2026-11-27', sync_status = 'queued'
+  * Admin Review Modal shows:
+    - TARGET DATE: 2026-11-26 [Today] -> Un-added tasks from morning sync (ready to retry)
+    - TARGET DATE: 2026-11-27 [Tomorrow / Upcoming] -> Newly planned tasks with date
+  ⬇️
+[Day N+1 08:45 AM Morning Cron]
+  1. Purge Phase: Deletes all stale, un-synced queued tasks with task_date < 27 Nov (including un-added 26 Nov tasks)
+  2. Sync Phase: Attempts to sync all 27 Nov tasks into Zoho Projects
+  3. Only Day N+1 (27 Nov) un-added tasks remain in queue
+```
+
+### Key Lifecycle Rules:
+1. **Morning Cron Stale Purge**: `purgeStaleQueuedTasks(todayIST)` executes prior to task sync on every weekday morning. It strictly purges un-synced records (`task_date < todayIST` AND `sync_status != 'synced'`).
+2. **Current-Day Un-added Retention**: Any task scheduled for today that encounters an API error or missing parent task remains queued during the day for administrative inspection and manual retry (`Sync Today's`).
+3. **Multi-Date Queue Visibility**: The Admin Review Modal queries `task_date >= todayIST`, allowing administrators to concurrently monitor today's pending deliverables and tomorrow's upcoming submissions grouped by date.
+4. **Next-Day Automatic Transition**: When the next morning cron executes, all past un-synced tasks from prior days are cleanly wiped, and the new day's planned deliverables take over the active sync queue.
+
+
 

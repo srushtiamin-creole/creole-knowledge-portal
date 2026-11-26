@@ -27,12 +27,14 @@ export interface PlannedTaskItem {
   task_name: string;
   task_description: string;
   planned_hours: number;
+  planned_minutes?: number;
   task_date: string;
   sync_status?: 'queued' | 'synced' | 'failed';
   zoho_status?: string;
   zoho_task_id?: string;
   zoho_link?: string;
   created_time?: string;
+  queue_reason?: string;
 }
 
 interface UserTaskGroup {
@@ -269,7 +271,8 @@ export function ZohoPlannedTasksModal({
         const first = uTasks[0];
         const userName = first?.user_name || (first?.user_email ? first.user_email.split('@')[0] : 'Developer');
         const userEmail = first?.user_email || '';
-        const totalHours = uTasks.reduce((acc, curr) => acc + (Number(curr.planned_hours) || 0), 0);
+        const totalMinutes = uTasks.reduce((acc, curr) => acc + (curr.planned_minutes || Math.round((Number(curr.planned_hours) || 0) * 60)), 0);
+        const totalHours = totalMinutes / 60;
         return {
           userId: uKey,
           userName,
@@ -282,7 +285,8 @@ export function ZohoPlannedTasksModal({
       userGroups.sort((a, b) => a.userName.localeCompare(b.userName));
 
       const totalTasks = tasksOnDate.length;
-      const totalHours = tasksOnDate.reduce((acc, curr) => acc + (Number(curr.planned_hours) || 0), 0);
+      const totalMinutes = tasksOnDate.reduce((acc, curr) => acc + (curr.planned_minutes || Math.round((Number(curr.planned_hours) || 0) * 60)), 0);
+      const totalHours = totalMinutes / 60;
 
       const queuedCount = tasksOnDate.filter((t) => !isTaskSynced(t)).length;
 
@@ -480,13 +484,23 @@ export function ZohoPlannedTasksModal({
                                           {task.task_description}
                                         </p>
                                       )}
+                                      {!isSynced && (
+                                        <div className="mt-1 flex items-center gap-1.5 text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+                                          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                          <span className="truncate max-w-2xl">
+                                            {task.queue_reason || (task.task_date && task.task_date > effectiveDate
+                                              ? `Scheduled for ${task.task_date} — waiting for 08:45 AM morning cron`
+                                              : `Missing active weekly parent task in Zoho Projects for "${task.project_name}"`)}
+                                          </span>
+                                        </div>
+                                      )}
                                     </div>
                                   </div>
 
                                   {/* Right: Time Badge + Status Badge + Chevron */}
                                   <div className="flex items-center gap-2.5 shrink-0 self-end md:self-auto">
                                     <span className="text-xs font-bold px-2.5 py-1 rounded-md bg-zinc-100 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 tabular-nums">
-                                      {formatMinutesToClock(Math.round((Number(task.planned_hours) || 0) * 60))} hrs
+                                      {formatMinutesToClock(task.planned_minutes != null && task.planned_minutes > 0 ? task.planned_minutes : Math.round((Number(task.planned_hours) || 0) * 60))} hrs
                                     </span>
 
                                     {isSynced ? (
@@ -521,6 +535,21 @@ export function ZohoPlannedTasksModal({
                                         <div className="text-xs sm:text-sm text-zinc-700 dark:text-zinc-300 leading-relaxed bg-white dark:bg-zinc-900 p-4 rounded-xl border border-zinc-200/80 dark:border-zinc-800/80 whitespace-pre-wrap">
                                           {task.task_description}
                                         </div>
+                                      </div>
+                                    )}
+
+                                    {/* Queue Reason Banner if Not Synced */}
+                                    {!isSynced && (
+                                      <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-900 dark:text-amber-200 space-y-1">
+                                        <div className="font-bold flex items-center gap-1.5 text-amber-700 dark:text-amber-300">
+                                          <AlertCircle className="w-4 h-4 shrink-0 text-amber-500" />
+                                          <span>Why is this task in queue?</span>
+                                        </div>
+                                        <p className="text-[11px] leading-relaxed">
+                                          {task.queue_reason || (task.task_date && task.task_date > effectiveDate
+                                            ? `This task is scheduled for ${task.task_date}. It is queued to be automatically added to Zoho Projects during tomorrow morning's 08:45 AM cron, or when you click "Sync".`
+                                            : `This task was not added because no active weekly sprint parent task (W{X}) was found in project "${task.project_name}". To resolve, create the weekly parent task in Zoho Projects or verify the project assignment, then click "Sync".`)}
+                                        </p>
                                       </div>
                                     )}
 

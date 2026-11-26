@@ -11,7 +11,15 @@ import ZohoTaskModal from './zoho-task-modal';
 import ZohoDailyEvaluationModal from './zoho-daily-evaluation-modal';
 import ZohoWeeklyEvaluationModal from './zoho-weekly-evaluation-modal';
 import ZohoMetricTooltip from './zoho-metric-tooltip';
-import { formatZohoDurationToClock, formatMinutesToClock, parseDurationToMinutes, parseZohoTimesheetHours } from '@/lib/zoho/client';
+import {
+  formatZohoDurationToClock,
+  formatMinutesToClock,
+  parseDurationToMinutes,
+  parseZohoTimesheetHours,
+  formatPlannedHoursToClock,
+  parsePlannedHoursToMinutes,
+  formatLoggedHoursToClock,
+} from '@/lib/zoho/client';
 import ZohoReportModal, { calculatePeriodCapacity } from './zoho-report-modal';
 import ZohoEvaluationManager from './zoho-evaluation-manager';
 import { ZohoTaskItem, ZohoUserSummary, getMockZohoData, buildWeeklyPerformanceReports, isRefreshmentTask, formatDateYYYYMMDD, generateSimpleTillDateSummary } from '@/lib/zoho/service';
@@ -1310,6 +1318,38 @@ describe('Zoho Frontend Components', () => {
       expect(parseDurationToMinutes(2.02)).toBe(122);
       expect(parseDurationToMinutes('2.02')).toBe(122);
       expect(parseZohoTimesheetHours(2.02)).toBe(122);
+
+      // Decimal planned durations: 1.58 -> 1h 35m (95m), 1.42 -> 1h 25m (85m)
+      expect(formatZohoDurationToClock(1.58)).toBe('1:35');
+      expect(formatZohoDurationToClock('1.58')).toBe('1:35');
+      expect(parseDurationToMinutes(1.58)).toBe(95);
+      expect(parseDurationToMinutes('1.58')).toBe(95);
+
+      expect(formatZohoDurationToClock(1.42)).toBe('1:25');
+      expect(formatZohoDurationToClock('1.42')).toBe('1:25');
+      expect(parseDurationToMinutes(1.42)).toBe(85);
+      expect(parseDurationToMinutes('1.42')).toBe(85);
+
+      // formatPlannedHoursToClock & parsePlannedHoursToMinutes
+      expect(formatPlannedHoursToClock(1.58)).toBe('1:35');
+      expect(formatPlannedHoursToClock('1.58')).toBe('1:35');
+      expect(formatPlannedHoursToClock(1.42)).toBe('1:25');
+      expect(formatPlannedHoursToClock('1.42')).toBe('1:25');
+      expect(formatPlannedHoursToClock('01:35')).toBe('1:35');
+      expect(formatPlannedHoursToClock(null, 95)).toBe('1:35');
+      expect(formatPlannedHoursToClock(null, 85)).toBe('1:25');
+
+      expect(parsePlannedHoursToMinutes(1.58)).toBe(95);
+      expect(parsePlannedHoursToMinutes('1.58')).toBe(95);
+      expect(parsePlannedHoursToMinutes(1.42)).toBe(85);
+      expect(parsePlannedHoursToMinutes('1.42')).toBe(85);
+      expect(parsePlannedHoursToMinutes('01:35')).toBe(95);
+      expect(parsePlannedHoursToMinutes('01:25')).toBe(85);
+
+      // formatLoggedHoursToClock
+      expect(formatLoggedHoursToClock(4.25)).toBe('4:25');
+      expect(formatLoggedHoursToClock(null, 265)).toBe('4:25');
+      expect(formatLoggedHoursToClock(null, 95)).toBe('1:35');
     });
   });
 
@@ -1931,7 +1971,7 @@ describe('Zoho Frontend Components', () => {
         },
         dailyEvaluations: [],
       };
-      const delayedTasks: ZohoTaskItem[] = Array.from({ length: 20 }, (_, i) => ({
+      const delayedTasks: any[] = Array.from({ length: 20 }, (_, i) => ({
         id: `td-${i}`,
         zohoTaskId: `ztd-${i}`,
         projectId: 'p1',
@@ -1941,7 +1981,7 @@ describe('Zoho Frontend Components', () => {
         taskDate: '2026-11-01',
         comments: [{ author: 'Priya', content: 'In progress', time: '10:00 AM' }],
       }));
-      const weeklyReportsDelay = [
+      const weeklyReportsDelay: any[] = [
         {
           weekNumber: 45,
           year: 2026,
@@ -1990,7 +2030,7 @@ describe('Zoho Frontend Components', () => {
         },
         dailyEvaluations: [],
       };
-      const clientTasks: ZohoTaskItem[] = Array.from({ length: 15 }, (_, i) => ({
+      const clientTasks: any[] = Array.from({ length: 15 }, (_, i) => ({
         id: `tc-${i}`,
         zohoTaskId: `ztc-${i}`,
         projectId: 'p1',
@@ -2000,7 +2040,7 @@ describe('Zoho Frontend Components', () => {
         taskDate: '2026-11-01',
         comments: [{ author: 'Client Dev', content: 'Waiting for client credentials', time: '10:00 AM' }],
       }));
-      const weeklyReportsClient = [
+      const weeklyReportsClient: any[] = [
         {
           weekNumber: 45,
           year: 2026,
@@ -2045,7 +2085,7 @@ describe('Zoho Frontend Components', () => {
         },
         dailyEvaluations: [],
       };
-      const repTasks: ZohoTaskItem[] = Array.from({ length: 10 }, (_, i) => ({
+      const repTasks: any[] = Array.from({ length: 10 }, (_, i) => ({
         id: `tr-${i}`,
         zohoTaskId: `ztr-${i}`,
         projectId: 'p1',
@@ -2060,7 +2100,7 @@ describe('Zoho Frontend Components', () => {
         } as any,
         comments: [{ author: 'Rep Dev', content: 'Fixed bugs', time: '11:00 AM' }],
       }));
-      const weeklyReportsRep = [
+      const weeklyReportsRep: any[] = [
         {
           weekNumber: 45,
           year: 2026,

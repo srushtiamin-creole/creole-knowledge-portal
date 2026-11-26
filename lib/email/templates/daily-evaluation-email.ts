@@ -1,10 +1,16 @@
 import type { PullRequestEvidence } from '@/lib/github/pr-types';
-import { formatZohoDurationToClock } from '@/lib/zoho/client';
+import {
+  formatZohoDurationToClock,
+  formatPlannedHoursToClock,
+  formatLoggedHoursToClock,
+} from '@/lib/zoho/client';
 export interface TaskEmailItem {
   taskName: string;
   projectName: string;
   plannedHours: number;
   actualHours: number;
+  plannedMinutes?: number;
+  actualMinutes?: number;
   status: string;
   timeAssessmentLabel: string;
   score: number;
@@ -147,8 +153,8 @@ export function generateDailyEvaluationEmail(payload: DailyEvaluationEmailPayloa
         const statusBadgeText = isDone ? '#15803d' : isQA ? '#2563eb' : '#475569';
         const statusBadgeBorder = isDone ? '#86efac' : isQA ? '#bfdbfe' : '#e2e8f0';
 
-        const taskPlannedClock = formatZohoDurationToClock(task.plannedHours);
-        const taskActualClock = formatZohoDurationToClock(task.actualHours);
+        const taskPlannedClock = formatPlannedHoursToClock(task.plannedHours, task.plannedMinutes);
+        const taskActualClock = formatLoggedHoursToClock(task.actualHours, task.actualMinutes);
 
         return `
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; margin-bottom: 8px; box-shadow: 0 1px 2px rgba(0,0,0,0.03);">
@@ -395,7 +401,7 @@ ${payload.tasks.map(t => {
   const taskImprovements = t.improvementItems && t.improvementItems.length > 0
     ? `\n  Improvements:\n${t.improvementItems.slice(0, 5).map(i => `    - ${i.replace(/\s*\(-?\d+(?:\.\d+)?\s*pts?\)/gi, '').trim()}`).join('\n')}`
     : '';
-  return `• [${t.projectName}] ${t.taskName} (${t.actualHours}h/${t.plannedHours}h) - Score: ${tScore}/10 | Tolerance: ${t.timeAssessmentLabel}
+  return `• [${t.projectName}] ${t.taskName} (${formatLoggedHoursToClock(t.actualHours, t.actualMinutes)}h/${formatPlannedHoursToClock(t.plannedHours, t.plannedMinutes)}h) - Score: ${tScore}/10 | Tolerance: ${t.timeAssessmentLabel}
   Summary: ${t.feedback || 'None'}${taskImprovements}`;
 }).join('\n\n')}
 

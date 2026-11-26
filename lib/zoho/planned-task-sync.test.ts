@@ -28,6 +28,7 @@ import {
   isUserMentionedInTitle,
   scaffoldProjectWeeklySprintHierarchy,
   syncQueuedPlannedTasks,
+  purgeStaleQueuedTasks,
 } from './planned-task-sync';
 import * as client from './client';
 
@@ -904,6 +905,195 @@ describe('Planned Task Sync Engine (Option B: Single Table & 4-Tier Hierarchy)',
       expect(workTaskCall![3].duration).toBe('01:15');
       expect(workTaskCall![3].work).toBe('01:15');
       expect(workTaskCall![3].owner_work).toBe(JSON.stringify([{ user_id: 'zoho-srushti-99', working_hours: '1:15' }]));
+    });
+
+    it('correctly maps 1.58 planned_hours to 01:35 and 1.42 planned_hours to 01:25 in Zoho without distortion', async () => {
+      const mockQueuedTasks = [
+        {
+          id: 'task-uuid-135',
+          user_id: 'user-srushti-id',
+          zoho_project_id: 'proj-101',
+          project_name: 'CKP',
+          task_name: 'Review of Zoho Module Prompt Files',
+          task_description: 'Prompt File Review: Review prompts.',
+          planned_hours: 1.58,
+          planned_minutes: 95,
+          task_date: '2026-11-26',
+          sync_status: 'queued',
+        },
+        {
+          id: 'task-uuid-125',
+          user_id: 'user-srushti-id',
+          zoho_project_id: 'proj-101',
+          project_name: 'CKP',
+          task_name: 'Test Case Preparation & Validation',
+          task_description: 'Test Case Preparation: Write tests.',
+          planned_hours: 1.42,
+          task_date: '2026-11-26',
+          sync_status: 'queued',
+        },
+      ];
+
+      const supabaseMock = await import('../supabase/admin');
+      (supabaseMock.supabaseAdmin.from as any).mockImplementation((table: string) => {
+        if (table === 'zoho_tasks') {
+          return {
+            select: vi.fn().mockReturnThis(),
+            eq: vi.fn().mockReturnThis(),
+            update: vi.fn().mockReturnThis(),
+            then: (resolve: any) => resolve({ data: mockQueuedTasks, error: null }),
+          };
+        }
+        if (table === 'zoho_user_mappings') {
+          return {
+            select: vi.fn().mockReturnThis(),
+            eq: vi.fn().mockReturnThis(),
+            single: vi.fn().mockResolvedValue({
+              data: { zoho_user_id: 'zoho-srushti-99', zoho_user_email: 'srushti.amin@creolestudios.com' },
+              error: null,
+            }),
+          };
+        }
+        return {
+          select: vi.fn().mockReturnThis(),
+          eq: vi.fn().mockReturnThis(),
+          single: vi.fn().mockResolvedValue({ data: null, error: null }),
+          then: (resolve: any) => resolve({ data: [], error: null }),
+        };
+      });
+
+      vi.spyOn(client, 'getZohoAccessToken').mockResolvedValue('mock-token');
+      vi.spyOn(client, 'fetchZohoProjectTasks').mockResolvedValue([
+        {
+          id: 'main-task-w47',
+          id_string: 'main-task-w47',
+          name: 'W47 - CKP - 40 hours (Srushti 40)',
+        },
+      ]);
+      vi.spyOn(client, 'fetchZohoTaskSubtasks').mockResolvedValue([
+        { id: 'sub-place', id_string: 'sub-place', name: 'Week 47 - Placeholder Task' },
+        { id: 'sub-srushti', id_string: 'sub-srushti', name: 'Srushti 40' },
+      ]);
+
+      const createSpy = vi.spyOn(client, 'createZohoTask').mockResolvedValue({
+        success: true,
+        taskId: 'zoho-task-ok',
+        link: 'https://projects.zoho.in/task/ok',
+      });
+
+      const result = await syncQueuedPlannedTasks('2026-11-26', { dryRun: false });
+
+      expect(result.syncedCount).toBe(2);
+
+      const task1Call = createSpy.mock.calls.find((c) => c[3].name.includes('Review of Zoho Module Prompt Files'));
+      expect(task1Call).toBeDefined();
+      expect(task1Call![3].name).toBe('Review of Zoho Module Prompt Files [1:35 hrs]');
+      expect(task1Call![3].duration).toBe('01:35');
+      expect(task1Call![3].work).toBe('01:35');
+      expect(task1Call![3].owner_work).toBe(JSON.stringify([{ user_id: 'zoho-srushti-99', working_hours: '1:35' }]));
+
+      const task2Call = createSpy.mock.calls.find((c) => c[3].name.includes('Test Case Preparation & Validation'));
+      expect(task2Call).toBeDefined();
+      expect(task2Call![3].name).toBe('Test Case Preparation & Validation [1:25 hrs]');
+      expect(task2Call![3].duration).toBe('01:25');
+      expect(task2Call![3].work).toBe('01:25');
+      expect(task2Call![3].owner_work).toBe(JSON.stringify([{ user_id: 'zoho-srushti-99', working_hours: '1:25' }]));
+    });
+  });
+
+  describe('purgeStaleQueuedTasks & Queue Cleanup', () => {
+    it('purges un-synced/queued tasks from dates prior to targetDate', async () => {
+      const supabaseMock = await import('../supabase/admin');
+      const deleteMock = vi.fn().mockReturnThis();
+      const ltMock = vi.fn().mockReturnThis();
+      const orMock = vi.fn().mockReturnThis();
+      const neqMock = vi.fn().mockReturnThis();
+      const selectMock = vi.fn().mockResolvedValue({
+        data: [{ id: 'task-old-24' }, { id: 'task-old-25' }],
+        error: null,
+      });
+
+      (supabaseMock.supabaseAdmin.from as any).mockImplementation((table: string) => {
+        if (table === 'zoho_tasks') {
+          return {
+            delete: deleteMock,
+            lt: ltMock,
+            or: orMock,
+            neq: neqMock,
+            select: selectMock,
+          };
+        }
+        return {
+          select: vi.fn().mockReturnThis(),
+          then: (resolve: any) => resolve({ data: [], error: null }),
+        };
+      });
+
+      const res = await purgeStaleQueuedTasks('2026-11-26');
+
+      expect(res.deletedCount).toBe(2);
+      expect(deleteMock).toHaveBeenCalled();
+      expect(ltMock).toHaveBeenCalledWith('task_date', '2026-11-26');
+      expect(neqMock).toHaveBeenCalledWith('sync_status', 'synced');
+      expect(orMock).toHaveBeenCalledWith(
+        'sync_status.eq.queued,sync_status.eq.failed,zoho_status.eq.Planned,zoho_task_id.is.null,zoho_task_id.eq.,zoho_task_id.like.temp_%'
+      );
+    });
+
+    it('falls back safely when sync_status column is missing', async () => {
+      const supabaseMock = await import('../supabase/admin');
+      let callCount = 0;
+      const deleteMock = vi.fn().mockReturnThis();
+      const ltMock = vi.fn().mockReturnThis();
+      const orMock = vi.fn().mockReturnThis();
+      const neqMock = vi.fn().mockReturnThis();
+      const selectMock = vi.fn().mockImplementation(() => {
+        callCount++;
+        if (callCount === 1) {
+          return Promise.resolve({
+            data: null,
+            error: { code: '42703', message: 'column "sync_status" does not exist' },
+          });
+        }
+        return Promise.resolve({
+          data: [{ id: 'fallback-task-1' }],
+          error: null,
+        });
+      });
+
+      (supabaseMock.supabaseAdmin.from as any).mockImplementation((table: string) => {
+        if (table === 'zoho_tasks') {
+          return {
+            delete: deleteMock,
+            lt: ltMock,
+            or: orMock,
+            neq: neqMock,
+            select: selectMock,
+          };
+        }
+        return {
+          select: vi.fn().mockReturnThis(),
+          then: (resolve: any) => resolve({ data: [], error: null }),
+        };
+      });
+
+      const res = await purgeStaleQueuedTasks('2026-11-26');
+
+      expect(res.deletedCount).toBe(1);
+      expect(orMock).toHaveBeenCalledWith('zoho_status.eq.Planned,zoho_task_id.is.null,zoho_task_id.eq.,zoho_task_id.like.temp_%');
+    });
+
+    it('returns 0 when targetDate is empty or table delete is unsupported', async () => {
+      const res1 = await purgeStaleQueuedTasks('');
+      expect(res1.deletedCount).toBe(0);
+
+      const supabaseMock = await import('../supabase/admin');
+      (supabaseMock.supabaseAdmin.from as any).mockImplementation(() => ({
+        select: vi.fn().mockReturnThis(),
+      }));
+
+      const res2 = await purgeStaleQueuedTasks('2026-11-26');
+      expect(res2.deletedCount).toBe(0);
     });
   });
 });

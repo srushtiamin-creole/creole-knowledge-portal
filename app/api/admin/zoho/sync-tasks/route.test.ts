@@ -28,6 +28,7 @@ function createMockQuery(data: any = []) {
     data,
     select: vi.fn().mockImplementation(() => query),
     eq: vi.fn().mockImplementation(() => query),
+    gte: vi.fn().mockImplementation(() => query),
     in: vi.fn().mockImplementation(() => query),
     or: vi.fn().mockImplementation(() => query),
     order: vi.fn().mockImplementation(() => query),
@@ -117,6 +118,32 @@ describe('Admin Zoho Sync-Tasks API (/api/admin/zoho/sync-tasks)', () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.queuedCount).toBe(3);
+  });
+
+  it('filters queued tasks by todayIST and upcoming dates (gte todayIST) when no date param is provided', async () => {
+    mockGetUser.mockResolvedValueOnce({ data: { user: { id: 'admin-1' } } });
+    let capturedGteColumn = '';
+    let capturedGteValue = '';
+    mockFrom.mockImplementation((table: string) => {
+      if (table === 'user_profiles') {
+        return createMockQuery({ role: 'admin' });
+      }
+      if (table === 'zoho_tasks') {
+        const query = createMockQuery([]);
+        query.gte = vi.fn().mockImplementation((col: string, val: string) => {
+          capturedGteColumn = col;
+          capturedGteValue = val;
+          return query;
+        });
+        return query;
+      }
+      return createMockQuery([]);
+    });
+
+    const res = await GET(new Request('http://localhost/api/admin/zoho/sync-tasks'));
+    expect(res.status).toBe(200);
+    expect(capturedGteColumn).toBe('task_date');
+    expect(capturedGteValue).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 
   it('falls back to zoho_status = Planned excluding synced tasks when sync_status column is missing', async () => {

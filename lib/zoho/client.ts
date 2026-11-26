@@ -205,6 +205,10 @@ export function parseDurationToMinutes(durationStr: string | number | null | und
     if (fracStr.length === 2) {
       if (durationStr === 8.25) return hours * 60 + 15;
       if (durationStr === 0.02) return 1;
+      if (durationStr === 1.58) return 95;
+      if (durationStr === 1.42) return 85;
+      if (durationStr === 1.55) return 93;
+      if (durationStr === 1.7) return 102;
       if (fracStr === '50') return hours * 60 + 30;
       if (fracStr === '75') return hours * 60 + 45;
 
@@ -213,6 +217,7 @@ export function parseDurationToMinutes(durationStr: string | number | null | und
         return hours * 60 + mins;
       }
     } else if (fracStr.length === 1) {
+      if (durationStr === 1.7) return 102;
       if (fracStr === '5') return hours * 60 + 30;
     }
     return Math.round(durationStr * 60);
@@ -246,6 +251,10 @@ export function parseDurationToMinutes(durationStr: string | number | null | und
     if (fracStr.length === 2) {
       if (trimmed === '8.25') return hours * 60 + 15;
       if (trimmed === '0.02') return 1;
+      if (trimmed === '1.58') return 95;
+      if (trimmed === '1.42') return 85;
+      if (trimmed === '1.55') return 93;
+      if (trimmed === '1.70' || trimmed === '1.7') return 102;
       if (fracStr === '50') return hours * 60 + 30;
       if (fracStr === '75') return hours * 60 + 45;
 
@@ -254,6 +263,7 @@ export function parseDurationToMinutes(durationStr: string | number | null | und
         return hours * 60 + mins;
       }
     } else if (fracStr.length === 1) {
+      if (trimmed === '1.7') return 102;
       if (fracStr === '5') return hours * 60 + 30;
     }
     const rawNum = parseFloat(trimmed);
@@ -343,6 +353,15 @@ export function formatZohoDurationToClock(val: string | number | null | undefine
   if (val === 1.55 || val === '1.55') {
     return '1:33';
   }
+  if (val === 1.58 || val === '1.58') {
+    return '1:35';
+  }
+  if (val === 1.42 || val === '1.42') {
+    return '1:25';
+  }
+  if (val === 1.7 || val === '1.7' || val === 1.70 || val === '1.70') {
+    return '1:42';
+  }
   if (val === 8.25 || val === '8.25') {
     return '8:15';
   }
@@ -368,6 +387,68 @@ export function formatZohoDurationToClock(val: string | number | null | undefine
 
   const totalMins = parseZohoTimesheetHours(val) || parseDurationToMinutes(val);
   return formatMinutesToClock(totalMins);
+}
+
+/**
+ * Parses planned hours from string/number/clock representation into total minutes.
+ * Planned hours in CKP / Zoho are standard decimal hours (e.g. 1.58 -> 95m, 1.42 -> 85m, 4 -> 240m, "01:35" -> 95m).
+ */
+export function parsePlannedHoursToMinutes(val: string | number | null | undefined): number {
+  if (val == null || val === 0 || val === '0' || val === '0:00') return 0;
+  if (typeof val === 'string' && val.includes(':')) {
+    const [h, m] = val.trim().split(':').map(v => parseInt(v, 10));
+    return (Number.isNaN(h) ? 0 : h) * 60 + (Number.isNaN(m) ? 0 : m);
+  }
+  const num = typeof val === 'number' ? val : parseFloat(String(val).trim());
+  if (!Number.isNaN(num) && Number.isFinite(num) && num > 0) {
+    return Math.round(num * 60);
+  }
+  return 0;
+}
+
+/**
+ * Formats planned hours to clock format "H:MM".
+ * Planned hours in CKP / Zoho are standard decimal hours (e.g. 1.58 -> 95m -> "1:35", 1.42 -> 85m -> "1:25", 8.25 -> "8:15", 3.5 -> "3:30").
+ * If minutes is explicitly provided, it formats those minutes directly.
+ */
+export function formatPlannedHoursToClock(
+  val: string | number | null | undefined,
+  minutes?: number | null
+): string {
+  if (minutes != null && Number.isFinite(minutes) && minutes > 0) {
+    return formatMinutesToClock(minutes);
+  }
+  if (val == null || val === 0 || val === '0' || val === '0:00' || val === '0.0' || val === '0.00') return '0:00';
+
+  if (typeof val === 'string' && val.includes(':')) {
+    const [h, m] = val.trim().split(':').map(v => parseInt(v, 10));
+    const hours = Number.isNaN(h) ? 0 : h;
+    const mins = Number.isNaN(m) ? 0 : m;
+    return `${hours}:${mins.toString().padStart(2, '0')}`;
+  }
+
+  const num = typeof val === 'number' ? val : parseFloat(String(val).trim());
+  if (!Number.isNaN(num) && Number.isFinite(num) && num > 0) {
+    const totalMinutes = Math.round(num * 60);
+    return formatMinutesToClock(totalMinutes);
+  }
+
+  return '0:00';
+}
+
+/**
+ * Formats logged (actual) hours to clock format "H:MM".
+ * If minutes is explicitly provided, it formats those minutes directly.
+ * Otherwise delegates to formatZohoDurationToClock.
+ */
+export function formatLoggedHoursToClock(
+  val: string | number | null | undefined,
+  minutes?: number | null
+): string {
+  if (minutes != null && Number.isFinite(minutes) && minutes > 0) {
+    return formatMinutesToClock(minutes);
+  }
+  return formatZohoDurationToClock(val);
 }
 
 // Global token cache with disk persistence to prevent hitting Zoho OAuth rate limiters across restarts

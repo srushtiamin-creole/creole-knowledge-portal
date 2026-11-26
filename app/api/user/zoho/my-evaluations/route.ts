@@ -207,29 +207,24 @@ export async function GET(request: Request) {
           // Helper to build a unified ZohoTaskItem with authoritative strict evaluation
           const buildTaskItemWithEvaluation = (t: any): ZohoTaskItem => {
             const plannedMins = (() => {
-              const fromTimesheet = parseZohoTimesheetHours(t.planned_hours);
-              if (fromTimesheet > 0) return fromTimesheet;
               if (t.planned_minutes != null && Number(t.planned_minutes) > 0) {
                 return Number(t.planned_minutes);
+              }
+              if (t.planned_hours != null) {
+                const num = Number(t.planned_hours);
+                if (Number.isFinite(num) && num > 0) {
+                  return Math.round(num * 60);
+                }
               }
               return 240;
             })();
 
             const actualMins = (() => {
-              const fromTimesheet = parseZohoTimesheetHours(t.actual_hours);
-              if (fromTimesheet > 0) {
-                if (t.actual_minutes != null) {
-                  const pgRound = Math.round((Number(t.actual_hours) || 0) * 60);
-                  if (Number(t.actual_minutes) === pgRound) {
-                    return fromTimesheet;
-                  }
-                  return Number(t.actual_minutes);
-                }
-                return fromTimesheet;
-              }
               if (t.actual_minutes != null && Number(t.actual_minutes) > 0) {
                 return Number(t.actual_minutes);
               }
+              const fromTimesheet = parseZohoTimesheetHours(t.actual_hours);
+              if (fromTimesheet > 0) return fromTimesheet;
               return 0;
             })();
             const dynamicTimeAdh = calculateTimeAdherence(plannedMins, actualMins, activeRules);
@@ -552,7 +547,7 @@ export async function GET(request: Request) {
             role,
             yearsOfExperience: yearsOfExp,
             seniorityLevel,
-            onboardedDate: (profile?.created_at as string) || (user?.created_at as string) || null,
+            onboardedDate: (profile?.created_at as string) || (user?.created_at as string) || undefined,
             aiSubscriptions,
             filterSummary: {
               doneTasks: activeDone,

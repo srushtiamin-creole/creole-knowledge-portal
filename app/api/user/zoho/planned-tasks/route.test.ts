@@ -276,6 +276,40 @@ describe('/api/user/zoho/planned-tasks', () => {
       expect(json.task.planned_hours).toBe(0.25);
     });
 
+    it('accurately parses 1 hour 35 minutes (01:35) to 95 planned_minutes and 1.58 planned_hours', async () => {
+      mockGetUser.mockResolvedValueOnce({ data: { user: { id: 'usr-123' } } });
+      const expectedTask = {
+        id: 'tsk-1h35m',
+        task_name: VALID_TITLE,
+        task_description: VALID_DESCRIPTION,
+        planned_hours: 1.58,
+        planned_minutes: 95,
+        task_date: '2026-11-26',
+        sync_status: 'queued',
+        zoho_status: 'Planned',
+      };
+      mockDbData = expectedTask;
+
+      const req = new Request('http://localhost/api/user/zoho/planned-tasks', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          projectName: 'Creole Knowledge Portal',
+          zohoProjectId: 'proj-101',
+          taskName: VALID_TITLE,
+          taskDescription: VALID_DESCRIPTION,
+          plannedHours: '01:35',
+          targetDate: '2026-11-26',
+        }),
+      });
+
+      const res = await POST(req);
+      expect(res.status).toBe(201);
+      const json = await res.json();
+      expect(json.task.planned_hours).toBe(1.58);
+      expect(json.task.planned_minutes).toBe(95);
+    });
+
     it('rejects planned durations < 1 minute and > 16 hours', async () => {
       mockGetUser.mockResolvedValue({ data: { user: { id: 'usr-123' } } });
 

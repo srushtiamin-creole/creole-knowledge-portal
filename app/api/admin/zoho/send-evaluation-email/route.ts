@@ -136,10 +136,19 @@ export async function POST(request: Request) {
 
         for (const t of dbTasks) {
           const raw = t.zoho_task_evaluations?.[0];
+          const plannedMins = t.planned_minutes != null && Number(t.planned_minutes) > 0
+            ? Number(t.planned_minutes)
+            : t.planned_hours != null
+            ? Math.round(Number(t.planned_hours) * 60)
+            : 0;
+          const actualMins = t.actual_minutes != null && Number(t.actual_minutes) > 0
+            ? Number(t.actual_minutes)
+            : parseZohoTimesheetHours(t.actual_hours);
+
           const plannedHours = Number(t.planned_hours) || 0;
           const actualHours = Number(t.actual_hours) || 0;
-          userPlannedHours += plannedHours;
-          userActualHours += actualHours;
+          userPlannedHours += (plannedMins / 60);
+          userActualHours += (actualMins / 60);
 
           const st = (t.zoho_status || '').toLowerCase();
           const isDone = st.includes('completed') || st.includes('closed') || (st.includes('done') && !st.includes('qa'));
@@ -167,6 +176,8 @@ export async function POST(request: Request) {
             projectName: t.project_name || 'General Project',
             plannedHours,
             actualHours,
+            plannedMinutes: plannedMins,
+            actualMinutes: actualMins,
             status: t.zoho_status || 'In Progress',
             timeAssessmentLabel: raw?.time_assessment_label || 'ON_TIME',
             timeScore: Math.round(rawTime),
@@ -368,6 +379,8 @@ export async function POST(request: Request) {
           projectName,
           plannedHours,
           actualHours,
+          plannedMinutes: plannedMins,
+          actualMinutes: actualMins,
           status: statusName,
           timeAssessmentLabel,
           timeScore: Math.round(timeScore * 10),

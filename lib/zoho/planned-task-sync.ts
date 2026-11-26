@@ -8,6 +8,7 @@ import {
   createZohoTask,
   formatMinutesToClock,
   formatMinutesToHHMM,
+  parsePlannedHoursToMinutes,
 } from './client';
 
 export interface PlannedTaskSyncResult {
@@ -15,6 +16,7 @@ export interface PlannedTaskSyncResult {
   syncedCount: number;
   failedCount: number;
   skippedCount: number;
+  purgedCount?: number;
   scaffoldedProjectsCount?: number;
   adminEmailSent?: boolean;
   adminEmailRecipients?: number;
@@ -543,6 +545,64 @@ export interface PlannedTaskSyncOptions {
   projectIds?: string[];
   parentTaskIds?: string[];
   scaffoldOnly?: boolean;
+  purgeStaleQueue?: boolean;
+}
+
+/**
+ * Purges (deletes) all un-synced / temporary queued tasks from previous dates (task_date < targetDate).
+ * Strictly preserves all already-synced tasks (those with real permanent Zoho task IDs and sync_status = 'synced').
+ */
+export async function purgeStaleQueuedTasks(
+  targetDate: string
+): Promise<{ deletedCount: number; error?: string }> {
+  if (!targetDate) return { deletedCount: 0 };
+
+  try {
+    const tableRef = supabaseAdmin.from('zoho_tasks') as any;
+    if (typeof tableRef.delete !== 'function') {
+      return { deletedCount: 0 };
+    }
+
+    const { data, error } = await tableRef
+      .delete()
+      .lt('task_date', targetDate)
+      .or('sync_status.eq.queued,sync_status.eq.failed,zoho_status.eq.Planned,zoho_task_id.is.null,zoho_task_id.eq.,zoho_task_id.like.temp_%')
+      .neq('sync_status', 'synced')
+      .select('id');
+
+    if (error) {
+      if (error.code === '42703' || error.message?.includes('sync_status')) {
+        const { data: fallbackData, error: fallbackErr } = await tableRef
+          .delete()
+          .lt('task_date', targetDate)
+          .or('zoho_status.eq.Planned,zoho_task_id.is.null,zoho_task_id.eq.,zoho_task_id.like.temp_%')
+          .select('id');
+
+        if (fallbackErr) {
+          console.error('[planned-task-sync] Error in fallback purgeStaleQueuedTasks:', fallbackErr);
+          return { deletedCount: 0, error: fallbackErr.message };
+        }
+        const count = fallbackData?.length || 0;
+        if (count > 0) {
+          console.log(`[planned-task-sync] Purged ${count} stale queued task(s) from past dates before ${targetDate}`);
+        }
+        return { deletedCount: count };
+      }
+
+      console.error('[planned-task-sync] Error in purgeStaleQueuedTasks:', error);
+      return { deletedCount: 0, error: error.message };
+    }
+
+    const count = data?.length || 0;
+    if (count > 0) {
+      console.log(`[planned-task-sync] Purged ${count} stale queued task(s) from past dates before ${targetDate}`);
+    }
+    return { deletedCount: count };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error('[planned-task-sync] Exception in purgeStaleQueuedTasks:', msg);
+    return { deletedCount: 0, error: msg };
+  }
 }
 
 /**
@@ -566,11 +626,17 @@ export async function syncQueuedPlannedTasks(
     details: [],
   };
 
+  // 0. Automatically purge stale un-synced queued tasks from past dates before targetDate
+  if (!dryRun && !options?.scaffoldOnly) {
+    const purgeRes = await purgeStaleQueuedTasks(targetDate);
+    result.purgedCount = purgeRes.deletedCount;
+  }
+
   // 1. Fetch queued planned tasks for the target date
   let queuedTasks: any[] | null = null;
   const { data: primaryData, error: dbErr } = await supabaseAdmin
     .from('zoho_tasks')
-    .select('id, user_id, zoho_project_id, project_name, task_name, task_description, planned_hours, task_date, sync_status, zoho_task_id')
+    .select('id, user_id, zoho_project_id, project_name, task_name, task_description, planned_hours, planned_minutes, task_date, sync_status, zoho_task_id')
     .eq('task_date', targetDate);
 
   if (!dbErr && primaryData) {
@@ -585,7 +651,7 @@ export async function syncQueuedPlannedTasks(
       console.warn('[planned-task-sync] sync_status column not yet migrated, falling back to zoho_status = Planned');
       const { data: fallbackData, error: fallbackErr } = await supabaseAdmin
         .from('zoho_tasks')
-        .select('id, user_id, zoho_project_id, project_name, task_name, task_description, planned_hours, task_date, zoho_task_id')
+        .select('id, user_id, zoho_project_id, project_name, task_name, task_description, planned_hours, planned_minutes, task_date, zoho_task_id')
         .eq('task_date', targetDate)
         .eq('zoho_status', 'Planned');
 
@@ -852,12 +918,15 @@ export async function syncQueuedPlannedTasks(
 
       // 3.3 Create Level 4 Work Task in Zoho Projects under the Level 3 User Subtask
       // Note: start_date and end_date are intentionally omitted so they remain unset ("-") in Zoho Projects
-      const hoursNum = Number(task.planned_hours) || 4;
-      const totalMinutes = Math.round(hoursNum * 60);
+      const totalMinutes =
+        task.planned_minutes && Number.isFinite(task.planned_minutes) && task.planned_minutes > 0
+          ? Number(task.planned_minutes)
+          : parsePlannedHoursToMinutes(task.planned_hours) || Math.round((Number(task.planned_hours) || 4) * 60);
       const formattedClock = formatMinutesToClock(totalMinutes);
       const formattedHHMM = formatMinutesToHHMM(totalMinutes);
+      const hoursNum = totalMinutes / 60;
       const durationLabel =
-        hoursNum % 1 === 0 || (hoursNum * 10) % 1 === 0
+        totalMinutes % 60 === 0 || (totalMinutes % 60) === 30
           ? `${hoursNum.toFixed(1)} hrs`
           : `${formattedClock} hrs`;
       const taskNameWithHours = `${task.task_name} [${durationLabel}]`;
@@ -880,6 +949,7 @@ export async function syncQueuedPlannedTasks(
 
       if (createRes.success && createRes.taskId) {
         // 3.4 Update the SAME ROW in public.zoho_tasks (Option B: Single Table)
+        // Note: planned_minutes is generated from planned_hours in Postgres and must NOT be in update payload
         const updatePayload: Record<string, any> = {
           zoho_task_id: createRes.taskId,
           zoho_link: createRes.link,
