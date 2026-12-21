@@ -1,0 +1,128 @@
+name: SCA & IaC Scanning Pipeline (Trivy)
+
+on:
+  push:
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+  pull_request:
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+  schedule:
+    # Weekly Monday 06:00 UTC to catch newly disclosed CVEs
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: sca-pipeline-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  trivy:
+    name: SCA & IaC Scan (Trivy)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run Trivy (Dependencies + Dockerfile/IaC)
+        id: trivy_scan
+        continue-on-error: true
+        run: |
+          mkdir -p reports .trivy-cache
+          docker run --rm \
+            -v "${{ github.workspace }}:/src" \
+            -v "${{ github.workspace }}/.trivy-cache:/root/.cache" \
+            -w /src \
+            aquasecurity/trivy:latest fs \
+            --scanners vuln,misconfig \
+            --skip-dirs node_modules,.next,.venv,security,.trivy-cache \
+            --format json \
+            --output /src/reports/trivy-report.json \
+            .
+
+          docker run --rm \
+            -v "${{ github.workspace }}:/src" \
+            -v "${{ github.workspace }}/.trivy-cache:/root/.cache" \
+            -w /src \
+            aquasecurity/trivy:latest fs \
+            --scanners vuln,misconfig \
+            --skip-dirs node_modules,.next,.venv,security,.trivy-cache \
+            --format sarif \
+            --output /src/reports/trivy-report.sarif \
+            .
+
+      - name: Write Trivy summary table
+        if: always()
+        run: |
+          {
+            echo "## Trivy SCA & IaC Scan"
+            if [ -f reports/trivy-report.json ]; then
+              TOTAL=$(jq '[.Results[]? | ((.Vulnerabilities // []) | length) + ((.Misconfigurations // []) | length)] | add // 0' reports/trivy-report.json)
+              CRIT=$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity=="CRITICAL")] | length' reports/trivy-report.json)
+              HIGH=$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity=="HIGH")] | length' reports/trivy-report.json)
+              MED=$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity=="MEDIUM")] | length' reports/trivy-report.json)
+              LOW=$(jq '[.Results[]? | (.Vulnerabilities[]? | select(.Severity=="LOW" or .Severity=="UNKNOWN")), (.Misconfigurations[]?)] | length' reports/trivy-report.json)
+
+              echo "- **Report Path:** \`reports/trivy-report.json\` & \`reports/trivy-report.sarif\` (Artifact: \`trivy-reports-${{ github.sha }}\`)"
+              echo "- **Total Findings:** **${TOTAL}** (Critical: **${CRIT}**, High: **${HIGH}**, Medium: **${MED}**, Low/IaC: **${LOW}**)"
+              echo ""
+              if [ "$TOTAL" -gt 0 ]; then
+                echo "| Sr | Severity | ID | Package / Type | Fixed | Target | Title |"
+                echo "| :---: | :---: | :--- | :--- | :--- | :--- | :--- |"
+                jq -r '
+                  [
+                    .Results[]? as $r |
+                    (
+                      ($r.Vulnerabilities[]? | {
+                        sev: (.Severity // "UNKNOWN"),
+                        id: .VulnerabilityID,
+                        pkg: "\(.PkgName)@\(.InstalledVersion)",
+                        fix: (.FixedVersion // "None"),
+                        target: $r.Target,
+                        title: (.Title // .Description // "")
+                      }),
+                      ($r.Misconfigurations[]? | {
+                        sev: (.Severity // "LOW"),
+                        id: .ID,
+                        pkg: "Misconfiguration",
+                        fix: (.Resolution // "See advisory"),
+                        target: $r.Target,
+                        title: (.Title // "")
+                      })
+                    )
+                  ]
+                  | to_entries[]
+                  | "| \(.key + 1) | \(.value.sev) | `\(.value.id)` | `\(.value.pkg)` | `\(.value.fix)` | `\(.value.target)` | \(.value.title | gsub("\\|"; "/") | gsub("\n"; " ")) |"
+                ' reports/trivy-report.json
+              else
+                echo "No vulnerabilities or misconfigurations detected."
+              fi
+            else
+              echo "No Trivy report generated."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Trivy reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-reports-${{ github.sha }}
+          path: |
+            reports/trivy-report.json
+            reports/trivy-report.sarif
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Upload SARIF to GitHub Security
+        if: always() && hashFiles('reports/trivy-report.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        continue-on-error: true
+        with:
+          sarif_file: reports/trivy-report.sarif
+          category: trivy-sca

@@ -21,7 +21,11 @@ This document tracks the standardized security workflows for the Creole Knowledg
 * **`.github/workflows/quality-gate.yml`:** Continues handling ESLint, Ruff, Vitest, pytest, Next.js build, and `infra/` typecheck.
 * **`.github/workflows/security-pipeline.yml`:** Continues handling deep SonarQube, Newman, OWASP ZAP, and DefectDojo reporting.
 
+## Phase 2: SCA & IaC (`.github/workflows/sca-pipeline.yml`)
+
+* **Triggers:** Every `push` (all branches), `pull_request`, weekly `schedule` (Monday 06:00 UTC to catch newly disclosed CVEs), and `workflow_dispatch`.
+* **Trivy (`trivy` job):** Automatically scans all Node.js lockfiles (`package-lock.json`, `infra/package-lock.json`), Python lockfiles (`fetch-blogs/uv.lock`), `Dockerfile`, and IaC → outputs `trivy-report.json` & `trivy-report.sarif`, writes a `Sr 1, 2, 3...` Summary Table, and uploads SARIF to GitHub Security.
+
 ## Upcoming Phases (on `feat/security-pipeline`)
 
-* **Phase 2 (SCA):** Trivy (Node, Python, Docker, IaC) + Dependabot.
 * **Phase 3 (DAST):** Authenticated OWASP ZAP Baseline + Ajax Spider (`-j`) + Nuclei.
