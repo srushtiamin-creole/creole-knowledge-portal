@@ -1,0 +1,117 @@
+name: SAST & Secret Scanning Pipeline
+
+on:
+  push:
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+  pull_request:
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+  workflow_dispatch:
+
+concurrency:
+  group: sast-pipeline-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  gitleaks:
+    name: Secret Scan (Gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run Gitleaks
+        id: gitleaks_scan
+        continue-on-error: true
+        run: |
+          mkdir -p reports
+          docker run --rm -v "${{ github.workspace }}:/repo" -w /repo \
+            zricethezav/gitleaks:latest detect \
+            --source /repo \
+            --redact \
+            --report-format json \
+            --report-path /repo/reports/gitleaks-report.json
+
+      - name: Print Gitleaks summary
+        if: always()
+        run: |
+          if [ -f reports/gitleaks-report.json ]; then
+            COUNT=$(jq 'length' reports/gitleaks-report.json)
+            echo "Gitleaks findings: ${COUNT}"
+          else
+            echo "No Gitleaks report generated."
+          fi
+
+      - name: Upload Gitleaks report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gitleaks-report-${{ github.sha }}
+          path: reports/gitleaks-report.json
+          retention-days: 30
+          if-no-files-found: warn
+
+  semgrep:
+    name: SAST Scan (Semgrep)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run Semgrep
+        id: semgrep_scan
+        continue-on-error: true
+        run: |
+          mkdir -p reports
+          docker run --rm -v "${{ github.workspace }}:/src" -w /src \
+            semgrep/semgrep:latest semgrep scan \
+            --config auto \
+            --exclude node_modules \
+            --exclude .next \
+            --exclude dist \
+            --exclude build \
+            --exclude .venv \
+            --exclude coverage \
+            --exclude reports \
+            --exclude security \
+            --json --output /src/reports/semgrep-report.json \
+            --sarif --output /src/reports/semgrep-report.sarif \
+            .
+
+      - name: Print Semgrep summary
+        if: always()
+        run: |
+          if [ -f reports/semgrep-report.json ]; then
+            COUNT=$(jq '.results | length' reports/semgrep-report.json)
+            echo "Semgrep findings: ${COUNT}"
+          else
+            echo "No Semgrep report generated."
+          fi
+
+      - name: Upload Semgrep reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: semgrep-reports-${{ github.sha }}
+          path: |
+            reports/semgrep-report.json
+            reports/semgrep-report.sarif
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Upload SARIF to GitHub Security
+        if: always() && hashFiles('reports/semgrep-report.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        continue-on-error: true
+        with:
+          sarif_file: reports/semgrep-report.sarif
+          category: semgrep-sast
