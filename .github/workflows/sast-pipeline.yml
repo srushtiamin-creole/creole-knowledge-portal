@@ -83,8 +83,8 @@ jobs:
             --exclude coverage \
             --exclude reports \
             --exclude security \
-            --json --output /src/reports/semgrep-report.json \
-            --sarif --output /src/reports/semgrep-report.sarif \
+            --json-output=/src/reports/semgrep-report.json \
+            --sarif-output=/src/reports/semgrep-report.sarif \
             .
 
       - name: Print Semgrep summary
