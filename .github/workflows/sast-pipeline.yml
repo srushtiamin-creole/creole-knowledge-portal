@@ -41,15 +41,27 @@ jobs:
             --report-format json \
             --report-path /repo/reports/gitleaks-report.json
 
-      - name: Print Gitleaks summary
+      - name: Write Gitleaks summary table
         if: always()
         run: |
-          if [ -f reports/gitleaks-report.json ]; then
-            COUNT=$(jq 'length' reports/gitleaks-report.json)
-            echo "Gitleaks findings: ${COUNT}"
-          else
-            echo "No Gitleaks report generated."
-          fi
+          {
+            echo "## Gitleaks Secret Scan"
+            if [ -f reports/gitleaks-report.json ]; then
+              COUNT=$(jq 'length' reports/gitleaks-report.json)
+              echo "- **Report Path:** \`reports/gitleaks-report.json\` (Artifact: \`gitleaks-report-${{ github.sha }}\`)"
+              echo "- **Total Findings:** **${COUNT}**"
+              echo ""
+              if [ "$COUNT" -gt 0 ]; then
+                echo "| Sr | Severity | Rule | File & Line | Commit | Description |"
+                echo "| :---: | :---: | :--- | :--- | :--- | :--- |"
+                jq -r 'to_entries[] | "| \(.key + 1) | \(if .value.RuleID == "curl-auth-user" then "HIGH" else "CRITICAL" end) | `\(.value.RuleID)` | `\(.value.File):\(.value.StartLine)` | `\(.value.Commit[0:8])` | \(.value.Description | gsub("\\|"; "/") | gsub("\n"; " ")) |"' reports/gitleaks-report.json
+              else
+                echo "No secrets detected."
+              fi
+            else
+              echo "No Gitleaks report generated."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Gitleaks report
         if: always()
@@ -87,15 +99,29 @@ jobs:
             --sarif-output=/src/reports/semgrep-report.sarif \
             .
 
-      - name: Print Semgrep summary
+      - name: Write Semgrep summary table
         if: always()
         run: |
-          if [ -f reports/semgrep-report.json ]; then
-            COUNT=$(jq '.results | length' reports/semgrep-report.json)
-            echo "Semgrep findings: ${COUNT}"
-          else
-            echo "No Semgrep report generated."
-          fi
+          {
+            echo "## Semgrep SAST Scan"
+            if [ -f reports/semgrep-report.json ]; then
+              COUNT=$(jq '.results | length' reports/semgrep-report.json)
+              SCANNED=$(jq '.paths.scanned | length' reports/semgrep-report.json)
+              echo "- **Report Path:** \`reports/semgrep-report.json\` & \`reports/semgrep-report.sarif\` (Artifact: \`semgrep-reports-${{ github.sha }}\`)"
+              echo "- **Files Scanned:** **${SCANNED}**"
+              echo "- **Total Findings:** **${COUNT}**"
+              echo ""
+              if [ "$COUNT" -gt 0 ]; then
+                echo "| Sr | Severity | Rule | File & Line | Message |"
+                echo "| :---: | :---: | :--- | :--- | :--- |"
+                jq -r '.results | to_entries[] | "| \(.key + 1) | \(.value.extra.severity // "INFO") | `\(.value.check_id)` | `\(.value.path):\(.value.start.line)` | \(.value.extra.message | gsub("\\|"; "/") | gsub("\n"; " ")) |"' reports/semgrep-report.json
+              else
+                echo "No Semgrep findings detected."
+              fi
+            else
+              echo "No Semgrep report generated."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Semgrep reports
         if: always()
