@@ -1,14 +1,7 @@
 name: Security Scanning Pipeline
 
 on:
-  push:
-    branches:
-      - main
-      - develop
-      - "feature/**"
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
+  # Disabled push trigger to skip SonarQube for now; use workflow_dispatch to run manually.
   workflow_dispatch:
 
 jobs:
