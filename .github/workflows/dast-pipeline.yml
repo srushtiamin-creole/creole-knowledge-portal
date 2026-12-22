@@ -34,6 +34,7 @@ jobs:
     outputs:
       target_url: ${{ steps.resolve.outputs.target_url }}
       ephemeral: ${{ steps.resolve.outputs.ephemeral }}
+      has_auth: ${{ steps.resolve.outputs.has_auth }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -45,7 +46,15 @@ jobs:
           STAGING_URL: ${{ vars.STAGING_URL }}
           DAST_SUPABASE_URL: ${{ secrets.DAST_SUPABASE_URL }}
           DAST_SUPABASE_ANON_KEY: ${{ secrets.DAST_SUPABASE_ANON_KEY }}
+          DAST_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.DAST_SUPABASE_SERVICE_ROLE_KEY }}
+          DAST_TEST_EMAIL: ${{ secrets.DAST_TEST_EMAIL }}
         run: |
+          if [ -n "$DAST_SUPABASE_URL" ] && [ -n "$DAST_SUPABASE_SERVICE_ROLE_KEY" ] && [ -n "$DAST_TEST_EMAIL" ]; then
+            echo "has_auth=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_auth=false" >> "$GITHUB_OUTPUT"
+          fi
+
           RESOLVED_URL="${INPUT_URL:-$STAGING_URL}"
           if [ -n "$RESOLVED_URL" ]; then
             RESOLVED_URL="${RESOLVED_URL%/}"
@@ -118,14 +127,14 @@ jobs:
           done
 
       - name: Set up Node.js for authenticated cookie capture
-        if: secrets.DAST_SUPABASE_URL != '' && secrets.DAST_SUPABASE_SERVICE_ROLE_KEY != '' && secrets.DAST_TEST_EMAIL != ''
+        if: needs.prepare-target.outputs.has_auth == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: npm
 
       - name: Capture DAST auth cookie
-        if: secrets.DAST_SUPABASE_URL != '' && secrets.DAST_SUPABASE_SERVICE_ROLE_KEY != '' && secrets.DAST_TEST_EMAIL != ''
+        if: needs.prepare-target.outputs.has_auth == 'true'
         env:
           DAST_SUPABASE_URL: ${{ secrets.DAST_SUPABASE_URL }}
           DAST_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.DAST_SUPABASE_SERVICE_ROLE_KEY }}
@@ -217,14 +226,14 @@ jobs:
           done
 
       - name: Set up Node.js for authenticated cookie capture
-        if: secrets.DAST_SUPABASE_URL != '' && secrets.DAST_SUPABASE_SERVICE_ROLE_KEY != '' && secrets.DAST_TEST_EMAIL != ''
+        if: needs.prepare-target.outputs.has_auth == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: npm
 
       - name: Capture DAST auth cookie
-        if: secrets.DAST_SUPABASE_URL != '' && secrets.DAST_SUPABASE_SERVICE_ROLE_KEY != '' && secrets.DAST_TEST_EMAIL != ''
+        if: needs.prepare-target.outputs.has_auth == 'true'
         env:
           DAST_SUPABASE_URL: ${{ secrets.DAST_SUPABASE_URL }}
           DAST_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.DAST_SUPABASE_SERVICE_ROLE_KEY }}
