@@ -29,7 +29,7 @@ This document tracks the standardized security workflows for the Creole Knowledg
 
 ## Phase 3: Passive DAST (`.github/workflows/dast-pipeline.yml`)
 
-* **Triggers:** `push` (`main`, `develop`), `pull_request`, weekly `schedule` (Monday 07:00 UTC), and `workflow_dispatch` (accepts optional `target_url`).
+* **Triggers:** Every `push` (all branches), `pull_request`, weekly `schedule` (Monday 07:00 UTC), and `workflow_dispatch` (accepts optional `target_url`).
 * **Target Resolution:** Uses `target_url` input or `vars.STAGING_URL` when provided; otherwise builds and starts an ephemeral container from `Dockerfile` on `http://localhost:3000`.
 * **Authenticated Private Pages:** When `DAST_SUPABASE_URL`, `DAST_SUPABASE_SERVICE_ROLE_KEY`, and `DAST_TEST_EMAIL` secrets are set, `.github/scripts/get-dast-cookie.mjs` generates a magic link via Supabase Admin API, logs in with headless Playwright, and injects the masked `AUTH_COOKIE` into ZAP and Nuclei.
 * **Scanners (Non-Active / Safe, Separate Jobs → `dast-scorecard`):**

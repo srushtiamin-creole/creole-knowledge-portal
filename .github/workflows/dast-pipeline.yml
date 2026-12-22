@@ -2,9 +2,6 @@ name: DAST Pipeline (ZAP Baseline + Nuclei)
 
 on:
   push:
-    branches:
-      - main
-      - develop
     paths-ignore:
       - "**.md"
       - "docs/**"
