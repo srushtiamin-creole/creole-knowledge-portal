@@ -1,0 +1,14 @@
+node_modules/
+.next/
+dist/
+build/
+.venv/
+coverage/
+reports/
+security/
+public/
+wiki/
+*.min.js
+*.wasm
+package-lock.json
+fetch-blogs/uv.lock

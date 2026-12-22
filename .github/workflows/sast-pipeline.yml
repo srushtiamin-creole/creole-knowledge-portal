@@ -79,25 +79,26 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          version: "0.9.x"
+          enable-cache: true
+
       - name: Run Semgrep
         id: semgrep_scan
         continue-on-error: true
         run: |
           mkdir -p reports
-          docker run --rm -v "${{ github.workspace }}:/src" -w /src \
-            semgrep/semgrep:latest semgrep scan \
-            --config auto \
-            --exclude node_modules \
-            --exclude .next \
-            --exclude dist \
-            --exclude build \
-            --exclude .venv \
-            --exclude coverage \
-            --exclude reports \
-            --exclude security \
-            --json-output=/src/reports/semgrep-report.json \
-            --sarif-output=/src/reports/semgrep-report.sarif \
-            .
+          uvx semgrep scan \
+            --config p/typescript \
+            --config p/react \
+            --config p/nextjs \
+            --config p/python \
+            --config p/security-audit \
+            --json-output=reports/semgrep-report.json \
+            --sarif-output=reports/semgrep-report.sarif \
+            app components lib fetch-blogs middleware.ts
 
       - name: Write Semgrep summary table
         if: always()
@@ -141,3 +142,45 @@ jobs:
         with:
           sarif_file: reports/semgrep-report.sarif
           category: semgrep-sast
+
+  sast-scorecard:
+    name: SAST Scorecard
+    runs-on: ubuntu-latest
+    needs: [gitleaks, semgrep]
+    if: always() && needs.gitleaks.result != 'cancelled' && needs.semgrep.result != 'cancelled'
+    steps:
+      - name: Download Gitleaks report
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: gitleaks-report-${{ github.sha }}
+          path: reports/gitleaks
+
+      - name: Download Semgrep reports
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: semgrep-reports-${{ github.sha }}
+          path: reports/semgrep
+
+      - name: Write SAST Scorecard
+        run: |
+          GITLEAKS_COUNT=0
+          if [ -f reports/gitleaks/gitleaks-report.json ]; then
+            GITLEAKS_COUNT=$(jq 'length' reports/gitleaks/gitleaks-report.json)
+          fi
+
+          SEMGREP_COUNT=0
+          SEMGREP_SCANNED=0
+          if [ -f reports/semgrep/semgrep-report.json ]; then
+            SEMGREP_COUNT=$(jq '.results | length' reports/semgrep/semgrep-report.json)
+            SEMGREP_SCANNED=$(jq '.paths.scanned | length' reports/semgrep/semgrep-report.json)
+          fi
+
+          {
+            echo "## SAST Scorecard"
+            echo "| Tool | Job Status | Findings | Details |"
+            echo "| :--- | :---: | :---: | :--- |"
+            echo "| **Gitleaks** | \`${{ needs.gitleaks.result }}\` | **${GITLEAKS_COUNT}** | Secrets & git history scan |"
+            echo "| **Semgrep** | \`${{ needs.semgrep.result }}\` | **${SEMGREP_COUNT}** | ${SEMGREP_SCANNED} source files scanned |"
+          } >> "$GITHUB_STEP_SUMMARY"
