@@ -137,13 +137,14 @@ jobs:
         if: needs.prepare-target.outputs.has_auth == 'true'
         env:
           DAST_SUPABASE_URL: ${{ secrets.DAST_SUPABASE_URL }}
+          DAST_SUPABASE_ANON_KEY: ${{ secrets.DAST_SUPABASE_ANON_KEY }}
           DAST_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.DAST_SUPABASE_SERVICE_ROLE_KEY }}
           DAST_TEST_EMAIL: ${{ secrets.DAST_TEST_EMAIL }}
-          TARGET_URL: ${{ needs.prepare-target.outputs.target_url }}
         run: |
-          npm ci --ignore-scripts
-          npx playwright install chromium --with-deps
-          AUTH_COOKIE=$(node .github/scripts/get-dast-cookie.mjs)
+          mkdir -p /tmp/dast-auth
+          cp .github/scripts/get-dast-cookie.mjs /tmp/dast-auth/get-dast-cookie.mjs
+          npm install --prefix /tmp/dast-auth --no-save @supabase/supabase-js @supabase/ssr >/dev/null
+          AUTH_COOKIE=$(node /tmp/dast-auth/get-dast-cookie.mjs)
           echo "::add-mask::${AUTH_COOKIE}"
           echo "AUTH_COOKIE=${AUTH_COOKIE}" >> "$GITHUB_ENV"
 
@@ -236,13 +237,14 @@ jobs:
         if: needs.prepare-target.outputs.has_auth == 'true'
         env:
           DAST_SUPABASE_URL: ${{ secrets.DAST_SUPABASE_URL }}
+          DAST_SUPABASE_ANON_KEY: ${{ secrets.DAST_SUPABASE_ANON_KEY }}
           DAST_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.DAST_SUPABASE_SERVICE_ROLE_KEY }}
           DAST_TEST_EMAIL: ${{ secrets.DAST_TEST_EMAIL }}
-          TARGET_URL: ${{ needs.prepare-target.outputs.target_url }}
         run: |
-          npm ci --ignore-scripts
-          npx playwright install chromium --with-deps
-          AUTH_COOKIE=$(node .github/scripts/get-dast-cookie.mjs)
+          mkdir -p /tmp/dast-auth
+          cp .github/scripts/get-dast-cookie.mjs /tmp/dast-auth/get-dast-cookie.mjs
+          npm install --prefix /tmp/dast-auth --no-save @supabase/supabase-js @supabase/ssr >/dev/null
+          AUTH_COOKIE=$(node /tmp/dast-auth/get-dast-cookie.mjs)
           echo "::add-mask::${AUTH_COOKIE}"
           echo "AUTH_COOKIE=${AUTH_COOKIE}" >> "$GITHUB_ENV"
 

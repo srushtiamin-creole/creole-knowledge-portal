@@ -1,95 +1,103 @@
 /**
- * Generates a Supabase magic link via the Admin API, opens it in headless
- * Playwright so `@supabase/ssr` sets the exact session cookies, and prints
- * the formatted `Cookie` header string to stdout for DAST tools (ZAP/Nuclei).
+ * Generates a Supabase magic link via Admin API, verifies its hashed_token
+ * using `@supabase/ssr` (`createServerClient`), and prints the exact
+ * `sb-*-auth-token` Cookie header string to stdout for DAST tools (ZAP/Nuclei).
  *
  * Required env vars:
  *   DAST_SUPABASE_URL
+ *   DAST_SUPABASE_ANON_KEY
  *   DAST_SUPABASE_SERVICE_ROLE_KEY
  *   DAST_TEST_EMAIL
- *   TARGET_URL
  */
 
 import { createClient } from '@supabase/supabase-js';
-import { chromium } from '@playwright/test';
+import { createServerClient } from '@supabase/ssr';
 
 const {
   DAST_SUPABASE_URL,
+  DAST_SUPABASE_ANON_KEY,
   DAST_SUPABASE_SERVICE_ROLE_KEY,
   DAST_TEST_EMAIL,
-  TARGET_URL,
 } = process.env;
 
 if (
   !DAST_SUPABASE_URL ||
+  !DAST_SUPABASE_ANON_KEY ||
   !DAST_SUPABASE_SERVICE_ROLE_KEY ||
-  !DAST_TEST_EMAIL ||
-  !TARGET_URL
+  !DAST_TEST_EMAIL
 ) {
   console.error(
-    'Missing required env vars: DAST_SUPABASE_URL, DAST_SUPABASE_SERVICE_ROLE_KEY, DAST_TEST_EMAIL, TARGET_URL'
+    'Missing required env vars: DAST_SUPABASE_URL, DAST_SUPABASE_ANON_KEY, DAST_SUPABASE_SERVICE_ROLE_KEY, DAST_TEST_EMAIL'
   );
   process.exit(1);
 }
 
-const normalizedTarget = TARGET_URL.replace(/\/+$/, '');
-const supabase = createClient(DAST_SUPABASE_URL, DAST_SUPABASE_SERVICE_ROLE_KEY);
+const adminClient = createClient(
+  DAST_SUPABASE_URL,
+  DAST_SUPABASE_SERVICE_ROLE_KEY
+);
 
-const { data, error } = await supabase.auth.admin.generateLink({
-  type: 'magiclink',
-  email: DAST_TEST_EMAIL,
-  options: {
-    redirectTo: `${normalizedTarget}/auth/callback`,
-  },
-});
-
-if (error || !data?.properties?.action_link) {
-  console.error('Failed to generate magic link:', error?.message || 'No action_link returned');
-  process.exit(1);
-}
-
-const localCheck = await fetch(normalizedTarget).catch((err) => err);
-if (localCheck instanceof Error) {
-  console.error(`Target ${normalizedTarget} not reachable from Node:`, localCheck.message);
-  process.exit(1);
-}
-
-const verifyRes = await fetch(data.properties.action_link, { redirect: 'manual' });
-const location = verifyRes.headers.get('location');
-if (!location) {
-  console.error(`Supabase verify returned status ${verifyRes.status} with no Location header`);
-  process.exit(1);
-}
-const locUrl = new URL(location, normalizedTarget);
-console.error(`Supabase verify (${verifyRes.status}) redirected to: ${locUrl.origin}${locUrl.pathname}`);
-
-const browser = await chromium.launch({
-  headless: true,
-  args: ['--host-resolver-rules=MAP localhost 127.0.0.1'],
-});
-try {
-  const context = await browser.newContext();
-  const page = await context.newPage();
-
-  await page.goto(locUrl.toString(), {
-    waitUntil: 'load',
-    timeout: 30000,
+const { data: linkData, error: linkError } =
+  await adminClient.auth.admin.generateLink({
+    type: 'magiclink',
+    email: DAST_TEST_EMAIL,
   });
 
-  await page.waitForURL(
-    (url) =>
-      url.pathname.startsWith('/dashboard') || url.pathname.startsWith('/admin'),
-    { timeout: 20000 }
+const hashedToken = linkData?.properties?.hashed_token;
+if (linkError || !hashedToken) {
+  console.error(
+    'Failed to generate magic link:',
+    linkError?.message || 'No hashed_token returned'
   );
-
-  const cookies = await context.cookies(normalizedTarget);
-  if (!cookies.length) {
-    console.error('No session cookies captured after login.');
-    process.exit(1);
-  }
-
-  const cookieHeader = cookies.map((c) => `${c.name}=${c.value}`).join('; ');
-  process.stdout.write(cookieHeader);
-} finally {
-  await browser.close();
+  process.exit(1);
 }
+
+const cookieStore = new Map();
+
+const ssrClient = createServerClient(
+  DAST_SUPABASE_URL,
+  DAST_SUPABASE_ANON_KEY,
+  {
+    cookies: {
+      getAll() {
+        return Array.from(cookieStore.entries()).map(([name, value]) => ({
+          name,
+          value,
+        }));
+      },
+      setAll(cookiesToSet) {
+        for (const { name, value } of cookiesToSet) {
+          if (value) {
+            cookieStore.set(name, value);
+          } else {
+            cookieStore.delete(name);
+          }
+        }
+      },
+    },
+  }
+);
+
+const { data: verifyData, error: verifyError } = await ssrClient.auth.verifyOtp({
+  token_hash: hashedToken,
+  type: 'magiclink',
+});
+
+if (verifyError || !verifyData?.session) {
+  console.error(
+    'Failed to verify OTP for DAST cookie:',
+    verifyError?.message || 'No session returned'
+  );
+  process.exit(1);
+}
+
+if (cookieStore.size === 0) {
+  console.error('No session cookies captured from @supabase/ssr.');
+  process.exit(1);
+}
+
+const cookieHeader = Array.from(cookieStore.entries())
+  .map(([name, value]) => `${name}=${value}`)
+  .join('; ');
+
+process.stdout.write(cookieHeader);
