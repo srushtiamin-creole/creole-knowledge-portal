@@ -87,7 +87,7 @@ jobs:
 
   zap:
     name: OWASP ZAP Baseline
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: prepare-target
     timeout-minutes: 20
     steps:
@@ -186,7 +186,7 @@ jobs:
 
   nuclei:
     name: Nuclei Scan
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: prepare-target
     timeout-minutes: 15
     steps:
