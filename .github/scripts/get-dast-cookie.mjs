@@ -58,9 +58,11 @@ try {
     timeout: 30000,
   });
 
-  await page.waitForURL((url) => url.pathname.startsWith('/dashboard'), {
-    timeout: 20000,
-  });
+  await page.waitForURL(
+    (url) =>
+      url.pathname.startsWith('/dashboard') || url.pathname.startsWith('/admin'),
+    { timeout: 20000 }
+  );
 
   const cookies = await context.cookies(normalizedTarget);
   if (!cookies.length) {

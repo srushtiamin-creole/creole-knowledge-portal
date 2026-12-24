@@ -322,6 +322,37 @@ jobs:
             echo ""
             echo "| Tool | Job Status | Findings | Details |"
             echo "| :--- | :---: | :---: | :--- |"
-            echo "| **OWASP ZAP Baseline** | \`${{ needs.zap.result }}\` | **${ZAP_COUNT}** | Passive + Ajax Spider (`-j`) |"
+            echo "| **OWASP ZAP Baseline** | \`${{ needs.zap.result }}\` | **${ZAP_COUNT}** | Passive + Ajax Spider (\`-j\`) |"
             echo "| **Nuclei** | \`${{ needs.nuclei.result }}\` | **${NUC_COUNT}** | Non-intrusive templates |"
+
+            echo ""
+            echo "### OWASP ZAP Findings"
+            if [ -f reports/zap/zap-report.json ]; then
+              if [ "$ZAP_COUNT" -gt 0 ]; then
+                echo "| Sr | Risk | Confidence | Alert | Instances | Sample URL |"
+                echo "| :---: | :---: | :---: | :--- | :---: | :--- |"
+                jq -r '
+                  [.site[]?.alerts[]?]
+                  | to_entries[]
+                  | "| \(.key + 1) | \(.value.riskdesc | split(" ") | .[0]) | \(.value.confidence) | \(.value.name | gsub("\\|"; "/") | gsub("\n"; " ")) | \(.value.count) | `\(.value.instances[0]?.uri // "-")` |"
+                ' reports/zap/zap-report.json
+              else
+                echo "No ZAP alerts detected."
+              fi
+            else
+              echo "No ZAP report generated."
+            fi
+
+            echo ""
+            echo "### Nuclei Findings"
+            if [ -f reports/nuclei/nuclei-report.json ] && [ -s reports/nuclei/nuclei-report.json ]; then
+              echo "| Sr | Severity | Template | Matched At | Name |"
+              echo "| :---: | :---: | :--- | :--- | :--- |"
+              jq -s -r '
+                to_entries[]
+                | "| \(.key + 1) | \(.value.info.severity // "unknown") | `\(.value["template-id"] // "unknown")` | `\(.value["matched-at"] // "")` | \(.value.info.name // "" | gsub("\\|"; "/") | gsub("\n"; " ")) |"
+              ' reports/nuclei/nuclei-report.json
+            else
+              echo "No Nuclei findings detected."
+            fi
           } >> "$GITHUB_STEP_SUMMARY"

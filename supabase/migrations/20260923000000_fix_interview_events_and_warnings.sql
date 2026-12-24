@@ -17,15 +17,24 @@ ALTER TABLE public.interview_events
   ADD COLUMN IF NOT EXISTS snapshot_path TEXT,
   ADD COLUMN IF NOT EXISTS meta JSONB DEFAULT '{}'::jsonb;
 
--- Back-fill category from event_type for existing rows (safe no-op if column already exists)
-UPDATE public.interview_events
-SET category = event_type
-WHERE category IS NULL AND event_type IS NOT NULL;
+-- Back-fill category from event_type for existing rows (only if event_type column exists)
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'interview_events' AND column_name = 'event_type'
+  ) THEN
+    EXECUTE 'UPDATE public.interview_events SET category = event_type WHERE category IS NULL AND event_type IS NOT NULL';
+  END IF;
 
--- Back-fill meta from metadata for existing rows
-UPDATE public.interview_events
-SET meta = metadata
-WHERE meta = '{}'::jsonb AND metadata IS NOT NULL AND metadata != '{}'::jsonb;
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'interview_events' AND column_name = 'metadata'
+  ) THEN
+    EXECUTE 'UPDATE public.interview_events SET meta = metadata WHERE meta = ''{}''::jsonb AND metadata IS NOT NULL AND metadata != ''{}''::jsonb';
+  END IF;
+END
+$$;
 
 -- Back-fill ts_ms for existing rows that have created_at
 UPDATE public.interview_events
