@@ -159,11 +159,15 @@ jobs:
           ${TARGET_URL}/dashboard
           ${TARGET_URL}/dashboard/quizzes
           ${TARGET_URL}/dashboard/zoho-evaluation
+          ${TARGET_URL}/dashboard/zoho-evaluation?view=planner
           ${TARGET_URL}/dashboard/gatekeeper
           ${TARGET_URL}/dashboard/ai-interview/extractor
           ${TARGET_URL}/dashboard/ai-interview/sessions
+          ${TARGET_URL}/blog-roulette
+          ${TARGET_URL}/blog-roulette/new
           ${TARGET_URL}/admin/dashboard
           ${TARGET_URL}/admin/reports
+          ${TARGET_URL}/preview
           EOF
           cp .github/scripts/zap-seed-hook.py reports/zap-seed-hook.py
           chmod -R 777 reports
@@ -272,11 +276,15 @@ jobs:
           ${TARGET_URL}/dashboard
           ${TARGET_URL}/dashboard/quizzes
           ${TARGET_URL}/dashboard/zoho-evaluation
+          ${TARGET_URL}/dashboard/zoho-evaluation?view=planner
           ${TARGET_URL}/dashboard/gatekeeper
           ${TARGET_URL}/dashboard/ai-interview/extractor
           ${TARGET_URL}/dashboard/ai-interview/sessions
+          ${TARGET_URL}/blog-roulette
+          ${TARGET_URL}/blog-roulette/new
           ${TARGET_URL}/admin/dashboard
           ${TARGET_URL}/admin/reports
+          ${TARGET_URL}/preview
           EOF
 
           NUCLEI_ARGS=(-l /reports/dast-urls.txt -etags intrusive,dos,fuzz -severity medium,high,critical -jsonl -o /reports/nuclei-report.json)
