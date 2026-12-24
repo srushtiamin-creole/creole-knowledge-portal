@@ -48,13 +48,16 @@ if (error || !data?.properties?.action_link) {
   process.exit(1);
 }
 
-const browser = await chromium.launch({ headless: true });
+const browser = await chromium.launch({
+  headless: true,
+  args: ['--host-resolver-rules=MAP localhost 127.0.0.1'],
+});
 try {
   const context = await browser.newContext();
   const page = await context.newPage();
 
   await page.goto(data.properties.action_link, {
-    waitUntil: 'networkidle',
+    waitUntil: 'load',
     timeout: 30000,
   });
 
