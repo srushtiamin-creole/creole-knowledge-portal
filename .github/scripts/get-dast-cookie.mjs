@@ -48,6 +48,21 @@ if (error || !data?.properties?.action_link) {
   process.exit(1);
 }
 
+const localCheck = await fetch(normalizedTarget).catch((err) => err);
+if (localCheck instanceof Error) {
+  console.error(`Target ${normalizedTarget} not reachable from Node:`, localCheck.message);
+  process.exit(1);
+}
+
+const verifyRes = await fetch(data.properties.action_link, { redirect: 'manual' });
+const location = verifyRes.headers.get('location');
+if (!location) {
+  console.error(`Supabase verify returned status ${verifyRes.status} with no Location header`);
+  process.exit(1);
+}
+const locUrl = new URL(location, normalizedTarget);
+console.error(`Supabase verify (${verifyRes.status}) redirected to: ${locUrl.origin}${locUrl.pathname}`);
+
 const browser = await chromium.launch({
   headless: true,
   args: ['--host-resolver-rules=MAP localhost 127.0.0.1'],
@@ -56,7 +71,7 @@ try {
   const context = await browser.newContext();
   const page = await context.newPage();
 
-  await page.goto(data.properties.action_link, {
+  await page.goto(locUrl.toString(), {
     waitUntil: 'load',
     timeout: 30000,
   });
