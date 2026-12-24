@@ -154,6 +154,18 @@ jobs:
           TARGET_URL: ${{ needs.prepare-target.outputs.target_url }}
         run: |
           mkdir -p reports
+          cat <<EOF > reports/dast-urls.txt
+          ${TARGET_URL}/
+          ${TARGET_URL}/dashboard
+          ${TARGET_URL}/dashboard/quizzes
+          ${TARGET_URL}/dashboard/zoho-evaluation
+          ${TARGET_URL}/dashboard/gatekeeper
+          ${TARGET_URL}/dashboard/ai-interview/extractor
+          ${TARGET_URL}/dashboard/ai-interview/sessions
+          ${TARGET_URL}/admin/dashboard
+          ${TARGET_URL}/admin/reports
+          EOF
+          cp .github/scripts/zap-seed-hook.py reports/zap-seed-hook.py
           chmod -R 777 reports
           ZAP_EXTRA=""
           if [ -n "${AUTH_COOKIE:-}" ]; then
@@ -165,6 +177,7 @@ jobs:
             ghcr.io/zaproxy/zaproxy:stable \
             zap-baseline.py \
             -t "${TARGET_URL}" \
+            --hook=/zap/wrk/zap-seed-hook.py \
             -j -I \
             ${ZAP_EXTRA:+-z "$ZAP_EXTRA"} \
             -J zap-report.json \
@@ -257,8 +270,13 @@ jobs:
           cat <<EOF > reports/dast-urls.txt
           ${TARGET_URL}/
           ${TARGET_URL}/dashboard
-          ${TARGET_URL}/dashboard/ai-interview
-          ${TARGET_URL}/admin
+          ${TARGET_URL}/dashboard/quizzes
+          ${TARGET_URL}/dashboard/zoho-evaluation
+          ${TARGET_URL}/dashboard/gatekeeper
+          ${TARGET_URL}/dashboard/ai-interview/extractor
+          ${TARGET_URL}/dashboard/ai-interview/sessions
+          ${TARGET_URL}/admin/dashboard
+          ${TARGET_URL}/admin/reports
           EOF
 
           NUCLEI_ARGS=(-l /reports/dast-urls.txt -etags intrusive,dos,fuzz -severity medium,high,critical -jsonl -o /reports/nuclei-report.json)
